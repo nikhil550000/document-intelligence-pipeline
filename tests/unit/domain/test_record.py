@@ -79,8 +79,6 @@ def test_a_record_reads_every_kind_of_answer(empty_record: dict[str, Any]) -> No
         ("renewal_term", {"evidence": [], "value": {"amount": 2, "unit": "weeks"}}),
         ("renewal_term", {"evidence": [], "value": {"amount": "1", "unit": "years"}}),
         ("non_compete", {"evidence": [], "present": "yes"}),
-        # The page is found by the grounding check, so the model may not give one.
-        ("non_compete", {"evidence": [{"text": "a", "page": 3}], "present": True}),
         ("non_compete", {"evidence": [], "present": True, "reason": "obvious"}),
         ("non_compete", {"present": True}),
     ],
@@ -112,3 +110,23 @@ def test_the_schema_requires_every_field_and_allows_no_other() -> None:
     assert schema["required"] == [field.name for field in ALL_FIELDS]
     assert schema["additionalProperties"] is False
     assert "page" not in schema["$defs"]["Quote"]["properties"]
+
+
+@pytest.mark.parametrize(
+    ("quote", "page"),
+    [
+        ({"text": "shall not compete", "page": 3}, 3),
+        ({"text": "shall not compete", "page": None}, None),
+        # Stored before quotes were looked for in the contract.
+        ({"text": "shall not compete"}, None),
+    ],
+)
+def test_a_stored_quote_reads_back_with_its_page(
+    empty_record: dict[str, Any], quote: dict[str, Any], page: int | None
+) -> None:
+    """Records of both schema versions can be read."""
+    empty_record["non_compete"] = {"evidence": [quote], "present": True}
+
+    read = ContractRecord.model_validate_json(json.dumps(empty_record))
+
+    assert read.non_compete.evidence[0].page == page

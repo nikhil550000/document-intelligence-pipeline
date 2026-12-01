@@ -38,3 +38,12 @@ def test_the_same_request_has_the_same_key_and_any_change_a_new_one() -> None:
     assert request_sha256(build_request(SETTINGS, 1, ("A contract!",))) != first
     other_settings = ModelSettings(model="m", max_tokens=999, reasoning_effort="none")
     assert request_sha256(build_request(other_settings, 1, ("A contract.",))) != first
+
+
+def test_the_request_is_the_one_the_stored_answers_were_given_to() -> None:
+    """Any change to the prompt or the schema would pay for every answer again."""
+    request = build_request(SETTINGS, 1, ("A contract.",))
+
+    assert request_sha256(request) == (
+        "297d116bb6e60c566c8bcee4b1b34e6942e821d68dc4089f5d7765c7fac8995d"
+    )

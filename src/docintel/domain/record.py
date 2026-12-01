@@ -3,12 +3,13 @@
 from datetime import date
 
 from pydantic import BaseModel, ConfigDict
+from pydantic.json_schema import SkipJsonSchema
 
 from docintel.domain.values import Duration, Perpetual
 
 # Raised whenever a field is added, removed or changes its shape, so that a
 # stored record says which shape it has.
-SCHEMA_VERSION = "1"
+SCHEMA_VERSION = "2"
 
 
 class RecordPart(BaseModel):
@@ -21,9 +22,10 @@ class RecordPart(BaseModel):
 class Quote(RecordPart):
     """A passage copied word for word from the contract."""
 
-    # The page is not asked of the model: the grounding check finds the quote in
-    # the text page by page, and adds it then.
     text: str
+    # The page it starts on, written by the grounding check: none when it was not
+    # found. Left out of the schema, so the model is never asked for it.
+    page: SkipJsonSchema[int | None] = None
 
 
 # In every answer the quotes come first, so the model writes the passage before
