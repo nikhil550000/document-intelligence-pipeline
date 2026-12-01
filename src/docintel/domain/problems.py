@@ -1,6 +1,14 @@
 """A problem that validation found in a model's output."""
 
 from dataclasses import dataclass
+from enum import Enum
+
+
+class Severity(Enum):
+    """What a problem does to a record: an error needs repair, a warning is noted."""
+
+    ERROR = "error"
+    WARNING = "warning"
 
 
 @dataclass(frozen=True)
@@ -15,3 +23,13 @@ class Problem:
     rule: str
     field: str | None
     message: str
+    severity: Severity = Severity.ERROR
+
+
+def errors_in(problems: list[Problem]) -> list[Problem]:
+    """Leaves the warnings out."""
+    errors = []
+    for problem in problems:
+        if problem.severity is Severity.ERROR:
+            errors.append(problem)
+    return errors
