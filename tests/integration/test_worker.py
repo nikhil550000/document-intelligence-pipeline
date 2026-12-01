@@ -243,12 +243,12 @@ def test_output_that_does_not_load_is_kept_with_its_problems_for_review(
     assert row[7] is False
     stored = json.loads(get_object(s3_client, bucket, row[8]))
     assert stored["choices"][0]["message"]["content"] == half
-    issues = connection.execute(
-        "SELECT position, layer, rule, field_name FROM validation_issues ORDER BY 1"
-    ).fetchall()
-    assert issues == [
-        (0, "structure", "cut_off", None),
-        (1, "structure", "json_invalid", None),
+    # The repair was cut off the same way.
+    assert stored_problems(connection) == [
+        ("first", "structure", "cut_off", None, "error"),
+        ("first", "structure", "json_invalid", None, "error"),
+        ("repair", "structure", "cut_off", None, "error"),
+        ("repair", "structure", "json_invalid", None, "error"),
     ]
     assert connection.execute("SELECT count(*) FROM field_values").fetchone() == (0,)
 
@@ -273,11 +273,15 @@ def test_a_record_with_an_error_is_kept_for_review_with_every_problem(
     (row,) = extraction_rows(connection, run_id)
     assert row[1] == "needs_review"
     assert row[7] is True
-    assert stored_problems(connection) == [
-        ("first", "consistency", "clause_without_quote", "insurance", "error"),
-        ("first", "consistency", "fewer_than_two_parties", "parties", "warning"),
-        ("first", "grounding", "quote_not_found", "non_compete", "error"),
-    ]
+    expected = []
+    # The repair gives the same record, so it has the same problems.
+    for output in ["first", "repair"]:
+        expected += [
+            (output, "consistency", "clause_without_quote", "insurance", "error"),
+            (output, "consistency", "fewer_than_two_parties", "parties", "warning"),
+            (output, "grounding", "quote_not_found", "non_compete", "error"),
+        ]
+    assert stored_problems(connection) == expected
 
 
 def test_warnings_alone_leave_a_record_valid(
@@ -536,9 +540,9 @@ def test_each_check_has_its_problems_on_its_span_and_quotes_nothing(
     by_name = finished_spans(spans)
     problems = {}
     for name in ["check structure", "check consistency", "check grounding"]:
-        (span,) = by_name[name]
-        assert span.attributes is not None
-        problems[name] = span.attributes["docintel.problems"]
+        first_round = by_name[name][0]
+        assert first_round.attributes is not None
+        problems[name] = first_round.attributes["docintel.problems"]
     assert problems == {
         "check structure": (),
         "check consistency": ("parties: fewer_than_two_parties",),

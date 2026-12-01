@@ -12,6 +12,7 @@ from typing import TYPE_CHECKING, Any
 
 import psycopg
 from opentelemetry import trace
+from opentelemetry.trace import Status, StatusCode
 from psycopg.rows import TupleRow
 
 from docintel.domain.problems import Problem, errors_in
@@ -19,12 +20,18 @@ from docintel.domain.record import SCHEMA_VERSION, ContractRecord
 from docintel.extraction.budget import Budget
 from docintel.extraction.client import (
     Completion,
+    ModelCallError,
     ModelClient,
     RetrySettings,
     read_completion,
 )
 from docintel.extraction.prices import call_cost
-from docintel.extraction.request import ModelSettings, build_request, request_sha256
+from docintel.extraction.request import (
+    ModelSettings,
+    build_repair_request,
+    build_request,
+    request_sha256,
+)
 from docintel.parsing.parsed_text import ParsedText
 from docintel.parsing.pdfium import PARSER_NAME, PARSER_VERSION, parse_pdf
 from docintel.storage.documents import add_document, add_parsed_text, has_parsed_text
@@ -38,6 +45,7 @@ from docintel.storage.runs import (
 )
 from docintel.validation.consistency import check_consistency
 from docintel.validation.grounding import check_grounding
+from docintel.validation.repair import list_errors, no_answer
 from docintel.validation.structure import check_structure
 
 if TYPE_CHECKING:
@@ -166,7 +174,7 @@ def longest_job(config: RunConfig) -> timedelta:
     """The longest one contract can take, so a worker still on it past that is stuck.
 
     The case counted is every attempt at the model running to its time limit,
-    with every wait between attempts.
+    with every wait between attempts, for the first answer and for its repair.
     """
     retry = config.retry
     seconds = retry.max_attempts * retry.timeout_seconds
@@ -174,10 +182,9 @@ def longest_job(config: RunConfig) -> timedelta:
     for _ in range(retry.max_attempts - 1):
         seconds += wait
         wait = wait * 2
-    # The text is parsed before the run. Reading it and storing the answer take
+    # The text is parsed before the run. Reading it and storing the answers take
     # well under a second; a minute leaves room for a slow database.
-    seconds += 60
-    return timedelta(seconds=seconds)
+    return timedelta(seconds=2 * seconds + 60)
 
 
 def extract_contract(
@@ -189,9 +196,11 @@ def extract_contract(
 ) -> Extraction:
     """Asks the model for one contract's record, and returns what to store.
 
+    A record with an error is sent back once, with its errors, to be repaired.
+
     Raises:
         CeilingReachedError: The budget cannot cover the next attempt.
-        ModelCallError: Every attempt at the model failed.
+        ModelCallError: Every attempt at the first answer failed.
     """
     start = time.perf_counter()
     with tracer.start_as_current_span("read text") as span:
@@ -203,29 +212,59 @@ def extract_contract(
 
     request = build_request(run.config.model, run.config.prompt_version, pages)
     first = ask_and_check(connection, s3_client, bucket, run, "first", request, pages)
-    status = "valid"
+    outputs = [first]
     if errors_in(first.problems):
-        status = "needs_review"
+        with tracer.start_as_current_span("repair") as span:
+            span.set_attribute("openinference.span.kind", "CHAIN")
+            repair_request = build_repair_request(
+                request,
+                first.content,
+                run.config.prompt_version,
+                list_errors(first.problems),
+            )
+            try:
+                repair = ask_and_check(
+                    connection, s3_client, bucket, run, "repair", repair_request, pages
+                )
+                outputs.append(repair)
+            except ModelCallError as error:
+                # The first answer is paid for, so it is kept, with the failure noted.
+                first.problems.append(no_answer(str(error)))
+                span.set_status(Status(StatusCode.ERROR, "the repair got no answer"))
+
+    # The last answer is the one kept, unless it did not load into a record.
+    kept = outputs[-1]
+    if kept.record is None:
+        kept = first
     return Extraction(
         document_id=stored.document_id,
-        status=status,
-        record=first.record,
-        outputs=[first],
+        status=status_of(outputs),
+        record=kept.record,
+        outputs=outputs,
         failure_reason=None,
         model=run.config.model.model,
         prompt_version=str(run.config.prompt_version),
         schema_version=SCHEMA_VERSION,
-        request_sha256=first.request_sha256,
-        response_sha256=first.response_sha256,
-        from_cache=first.from_cache,
-        input_tokens=first.input_tokens,
-        cached_input_tokens=first.cached_input_tokens,
-        output_tokens=first.output_tokens,
-        cost_usd=first.cost_usd,
+        request_sha256=kept.request_sha256,
+        response_sha256=kept.response_sha256,
+        from_cache=all(output.from_cache for output in outputs),
+        input_tokens=sum(output.input_tokens for output in outputs),
+        cached_input_tokens=sum(output.cached_input_tokens for output in outputs),
+        output_tokens=sum(output.output_tokens for output in outputs),
+        cost_usd=sum((output.cost_usd for output in outputs), Decimal(0)),
         parse_seconds=stored.parse_seconds,
-        extract_seconds=first.seconds,
+        extract_seconds=sum(output.seconds for output in outputs),
         total_seconds=stored.parse_seconds + time.perf_counter() - start,
     )
+
+
+def status_of(outputs: list[ModelOutput]) -> str:
+    """Gives the status a contract ends with, from its outputs in order."""
+    if errors_in(outputs[-1].problems):
+        return "needs_review"
+    if len(outputs) == 1:
+        return "valid"
+    return "repaired"
 
 
 def ask_and_check(

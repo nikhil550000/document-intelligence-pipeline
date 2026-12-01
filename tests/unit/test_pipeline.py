@@ -7,10 +7,14 @@ from docintel.pipeline import hash_of_code, longest_job, read_run_config
 
 
 def test_the_longest_job_counts_every_attempt_timing_out_and_every_wait() -> None:
-    """Four attempts of 300 s, waits of 10, 20 and 40 s, and a minute to store."""
+    """Four attempts of 300 s with waits of 10, 20 and 40 s, for each of two answers.
+
+    The second answer is the repair. A minute is left to store them.
+    """
     config, _ = read_run_config(Path("configs") / "pdfium-deepseek-flash.toml")
 
-    assert longest_job(config) == timedelta(seconds=4 * 300 + 10 + 20 + 40 + 60)
+    one_answer = 4 * 300 + 10 + 20 + 40
+    assert longest_job(config) == timedelta(seconds=2 * one_answer + 60)
 
 
 def write_package(folder: Path, line_ending: str) -> Path:

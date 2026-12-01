@@ -38,7 +38,7 @@ class ExtractionRow:
     file_name: str
     status: str
     record: dict[str, Any] | None
-    # Why there is no record: the failure, or the first problem found.
+    # Why there is no record: the failure, or the first problem of the last answer.
     reason: str | None
     model: str
     prompt_version: str
@@ -119,7 +119,8 @@ def read_extractions(
     rows = connection.execute(
         "SELECT extractions.id, documents.id, documents.file_name, status, record,"
         " coalesce(failure_reason, (SELECT message FROM validation_issues"
-        "   WHERE extraction_id = extractions.id ORDER BY position LIMIT 1)),"
+        "   WHERE extraction_id = extractions.id"
+        "   ORDER BY output_kind = 'repair' DESC, position LIMIT 1)),"
         " model, prompt_version, schema_version, from_cache, input_tokens,"
         " cached_input_tokens, output_tokens, cost_usd, extract_seconds,"
         " total_seconds"

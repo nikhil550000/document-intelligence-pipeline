@@ -61,6 +61,24 @@ def build_request(
     }
 
 
+def build_repair_request(
+    request: dict[str, Any], answer: str, prompt_version: int, errors: str
+) -> dict[str, Any]:
+    """Continues the conversation of a request: its answer, then the errors in it.
+
+    The contract stays in the conversation, because a quote that is not in it
+    cannot be corrected without it.
+    """
+    path = PROMPT_FOLDER / f"repair_v{prompt_version}.md"
+    message = Template(path.read_text(encoding="utf-8")).substitute(errors=errors)
+    messages = [
+        *request["messages"],
+        {"role": "assistant", "content": answer},
+        {"role": "user", "content": message},
+    ]
+    return {**request, "messages": messages}
+
+
 def request_sha256(request: dict[str, Any]) -> str:
     """Gives the request's hash, the key under which its answer is found again.
 

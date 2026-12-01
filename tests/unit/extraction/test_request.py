@@ -6,6 +6,7 @@ from docintel.domain.fields import ALL_FIELDS
 from docintel.domain.record import ContractRecord
 from docintel.extraction.request import (
     ModelSettings,
+    build_repair_request,
     build_request,
     read_prompt,
     request_sha256,
@@ -47,3 +48,17 @@ def test_the_request_is_the_one_the_stored_answers_were_given_to() -> None:
     assert request_sha256(request) == (
         "297d116bb6e60c566c8bcee4b1b34e6942e821d68dc4089f5d7765c7fac8995d"
     )
+
+
+def test_a_repair_request_continues_the_conversation_and_changes_nothing_else() -> None:
+    """What the provider has already read stays in front, so it can be reused."""
+    first = build_request(SETTINGS, 1, ("A contract.",))
+
+    repair = build_repair_request(first, "The answer.", 1, "- The $5 error.")
+
+    assert repair["messages"][:2] == first["messages"]
+    assert repair["messages"][2] == {"role": "assistant", "content": "The answer."}
+    assert "\n- The $5 error.\n" in repair["messages"][3]["content"]
+    assert len(repair["messages"]) == 4
+    without_messages = {**repair, "messages": first["messages"]}
+    assert without_messages == first

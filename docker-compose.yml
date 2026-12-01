@@ -98,8 +98,9 @@ services:
     deploy:
       replicas: 2
     # `docker compose stop` lets a worker finish the contract it holds: up to
-    # 22 minutes with the committed configuration, if every model attempt times out.
-    stop_grace_period: 23m
+    # 43 minutes 20 seconds with the committed configuration, if every model
+    # attempt times out, for the first answer and for its repair.
+    stop_grace_period: 44m
     restart: on-failure
 
 volumes:

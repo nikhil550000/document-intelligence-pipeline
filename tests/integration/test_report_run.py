@@ -2,6 +2,7 @@
 
 import hashlib
 import json
+from dataclasses import replace
 from decimal import Decimal
 from pathlib import Path
 from typing import Any
@@ -12,6 +13,7 @@ import pytest
 
 from docintel.cli import RunNotReportableError, report_run
 from docintel.domain.fields import ALL_FIELDS, FieldType
+from docintel.domain.problems import Problem
 from docintel.domain.record import SCHEMA_VERSION, ContractRecord
 from docintel.evaluation.contracts import LEFT_OUT, PDF_FOLDER, find_contract_pdfs
 from docintel.evaluation.cuad import MASTER_CLAUSES_PATH, load_cuad_answers
@@ -152,6 +154,31 @@ def test_a_failed_contract_reaches_the_report_as_missed_answers(
         "SELECT sum(false_negatives) FROM scores WHERE field_name = 'parties'"
     ).fetchone()
     assert stored == (2,)
+
+
+def test_a_contract_whose_answers_do_not_load_is_reported_with_why_the_last_did_not(
+    connection: psycopg.Connection, tmp_path: Path, empty_record: dict[str, Any]
+) -> None:
+    """The repair's own problem says why there is no record, not the first answer's."""
+    run_id = new_run(connection)
+    answered = extraction(document(connection, "a.pdf"), empty_record, None)
+    outputs = []
+    for kind, message in [("first", "Invalid JSON."), ("repair", "It was cut off.")]:
+        problem = Problem("structure", "a_rule", None, message)
+        outputs.append(
+            replace(answered.outputs[0], kind=kind, record=None, problems=[problem])
+        )
+    without_record = replace(
+        answered, status="needs_review", record=None, outputs=outputs
+    )
+    add_extraction(connection, run_id, without_record)
+    finish_run(connection, run_id, "complete", None)
+
+    folder = report_run(connection, run_id, {"a.pdf": nothing_labelled()}, tmp_path)
+
+    assert compute_report(folder).unanswered == [
+        ("a.pdf", "needs_review", "It was cut off.")
+    ]
 
 
 def test_a_run_that_did_not_finish_is_not_reported(
