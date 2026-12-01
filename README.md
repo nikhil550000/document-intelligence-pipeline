@@ -59,7 +59,7 @@ uv run docintel phoenix prices
 
 Phoenix works out the cost of a model's answer from its tokens and a price it holds for that model, and its own price table has none for the models used here. This gives it the prices in `configs/prices.toml`, so Phoenix costs each answer as the report does. Run it again whenever that file changes; it updates the prices it gave before. Phoenix's server is under the Elastic License 2.0, which allows running it yourself, as here, but not offering it to others as a hosted service.
 
-Every attempt at a contract leaves one trace, found in Phoenix's `docintel` project. Its spans: `contract` (the run, the job, the attempt and the document, and how it ended), with `read text`, `extract`, `check structure` and `store` under it, and under `extract` one `model call` for each attempt at the provider. `extract` holds the model, the tokens, the list price of the answer (`llm.cost.total`, the same as in the report, and the cost Phoenix shows) and what this run paid for it (`docintel.cost.paid_usd`, $0 for an answer from the cache). A contract worked on twice, as when its first worker dies, shows as two traces with the same `docintel.job_id`. Spans are sent in the background, and if Phoenix is away they are dropped while the contracts are processed as usual.
+Every attempt at a contract leaves one trace, found in Phoenix's `docintel` project. Its spans: `contract` (the run, the job, the attempt and the document, and how it ended), with `read text`, `extract`, `check structure`, `check consistency`, `check grounding` and `store` under it, and under `extract` one `model call` for each attempt at the provider. Each check has the problems it found, by field and rule. `extract` holds the model, the tokens, the list price of the answer (`llm.cost.total`, the same as in the report, and the cost Phoenix shows) and what this run paid for it (`docintel.cost.paid_usd`, $0 for an answer from the cache). A contract worked on twice, as when its first worker dies, shows as two traces with the same `docintel.job_id`. Spans are sent in the background, and if Phoenix is away they are dropped while the contracts are processed as usual.
 
 ### Start the workers
 
@@ -77,13 +77,21 @@ This builds the image and starts two workers. A worker takes the oldest waiting 
 uv run docintel run configs/pdfium-deepseek-flash.toml --contracts smoke --ceiling-usd 0.50
 ```
 
-This queues one job for each contract of a list (`smoke`, `dev` or `test`, from `configs/`), then prints each contract as the workers finish it. A worker sends the contract to the model the configuration names, checks that the answer has the shape of the record, and stores it. A contract whose calls all fail is stored as failed, with the reason, and the run goes on. Before every paid attempt a worker holds back the most that attempt could cost. It stops the run before any call the rest of the ceiling cannot cover. Each worker counts the ceiling against its own calls, so with two workers a run can spend up to twice its ceiling. A stopped run goes on, without repeating any finished contract, once its ceiling is raised:
+This queues one job for each contract of a list (`smoke`, `dev` or `test`, from `configs/`), then prints each contract as the workers finish it. A worker sends the contract to the model the configuration names, checks the answer, and stores it. A contract whose calls all fail is stored as failed, with the reason, and the run goes on. Before every paid attempt a worker holds back the most that attempt could cost. It stops the run before any call the rest of the ceiling cannot cover. Each worker counts the ceiling against its own calls, so with two workers a run can spend up to twice its ceiling. A stopped run goes on, without repeating any finished contract, once its ceiling is raised:
 
 ```
 uv run docintel resume <run id> --ceiling-usd 1.00
 ```
 
 An answer is kept under the hash of the exact request that got it, so running the same configuration again makes no calls and costs nothing. The run records the git commit, so the working tree must have no changes to tracked files. It also records a hash of the code, and a worker takes only the jobs of runs whose code is its own, so what a run records is what did the work. A run that nothing takes usually means the workers were built from older code: start them again with `--build`. Both the run and the workers print the first 12 characters of their code's hash. When every contract has ended, the command reports the run as below.
+
+Every answer is checked in three layers:
+
+1. **Structure.** It must load into the record: every field answered, with the right type, and dates that exist.
+2. **Consistency.** Its answers must agree with each other. A clause marked present, and any other answer, has at least one quote. A contract does not expire before it takes effect. Dates are between 1980 and 2100.
+3. **Grounding.** Every quote must be in the contract, which also gives the page it starts on. Only letters and digits are compared, so spacing, capitals and punctuation do not count, and a quote may run from one page into the next. It may leave out what belongs to the page and not to the contract: a line that is only a number (`8`, `- 15 -`), and a header or footer, which is a line found, its numbers aside, on at least half of the pages (`Page 19 of 80`). It may not leave out a word of the contract.
+
+A record with an error is kept for review, with every problem found. A warning, such as a contract that names one party, is noted and changes nothing.
 
 A run's traces carry no text from the contracts or the answers, only ids, sizes, times, tokens and cost. `--trace-contract-text` adds the request sent to the model, with the contract's text, and the model's answer; the run's row records the choice, so it is known what was sent to the tracing tool. CUAD is public, so this is safe for its runs, not for a client's contracts.
 

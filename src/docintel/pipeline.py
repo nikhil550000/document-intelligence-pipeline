@@ -14,7 +14,8 @@ import psycopg
 from opentelemetry import trace
 from psycopg.rows import TupleRow
 
-from docintel.domain.record import SCHEMA_VERSION
+from docintel.domain.problems import Problem, errors_in
+from docintel.domain.record import SCHEMA_VERSION, ContractRecord
 from docintel.extraction.budget import Budget
 from docintel.extraction.client import (
     Completion,
@@ -29,6 +30,8 @@ from docintel.parsing.pdfium import PARSER_NAME, PARSER_VERSION, parse_pdf
 from docintel.storage.documents import add_document, add_parsed_text, has_parsed_text
 from docintel.storage.objects import get_object, put_object
 from docintel.storage.runs import Extraction, StoredText, find_cached_response
+from docintel.validation.consistency import check_consistency
+from docintel.validation.grounding import check_grounding
 from docintel.validation.structure import check_structure
 
 if TYPE_CHECKING:
@@ -218,21 +221,10 @@ def extract_contract(
             span.set_attribute("output.mime_type", "application/json")
     extract_seconds = time.perf_counter() - start
 
-    with tracer.start_as_current_span("check structure") as span:
-        result = check_structure(completion.content, completion.cut_off)
-        record = None
-        problems = []
-        status = "valid"
-        if isinstance(result, list):
-            problems = result
-            status = "needs_review"
-        else:
-            record = result
-        span.set_attribute("docintel.status", status)
-        problem_names = []
-        for problem in problems:
-            problem_names.append(f"{problem.field}: {problem.rule}")
-        span.set_attribute("docintel.problems", problem_names)
+    record, problems = check_output(completion, pages)
+    status = "valid"
+    if errors_in(problems):
+        status = "needs_review"
     return Extraction(
         document_id=stored.document_id,
         status=status,
@@ -253,6 +245,36 @@ def extract_contract(
         extract_seconds=extract_seconds,
         total_seconds=stored.parse_seconds + time.perf_counter() - start,
     )
+
+
+def check_output(
+    completion: Completion, pages: tuple[str, ...]
+) -> tuple[ContractRecord | None, list[Problem]]:
+    """Makes the three checks in order, and returns the record and every problem.
+
+    Output that does not load has no record, so the other two have nothing to check.
+    """
+    with tracer.start_as_current_span("check structure") as span:
+        loaded = check_structure(completion.content, completion.cut_off)
+        if isinstance(loaded, list):
+            describe_problems(span, loaded)
+            return None, loaded
+        describe_problems(span, [])
+    with tracer.start_as_current_span("check consistency") as span:
+        inconsistent = check_consistency(loaded)
+        describe_problems(span, inconsistent)
+    with tracer.start_as_current_span("check grounding") as span:
+        not_found = check_grounding(loaded, pages)
+        describe_problems(span, not_found)
+    return loaded, inconsistent + not_found
+
+
+def describe_problems(span: trace.Span, problems: list[Problem]) -> None:
+    """Names the problems on the span. No messages, as they can quote the contract."""
+    names = []
+    for problem in problems:
+        names.append(f"{problem.field}: {problem.rule}")
+    span.set_attribute("docintel.problems", names)
 
 
 def describe_extraction(

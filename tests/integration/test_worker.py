@@ -246,9 +246,14 @@ def test_a_worker_stores_each_record_with_its_values_and_completes_the_run(
     pdf_of_pages: Callable[[list[str]], bytes],
 ) -> None:
     """Every contract ends with a record, 41 field values and its cost."""
-    empty_record["non_compete"] = {"evidence": [{"text": "Alpha"}], "present": True}
     documents = store(connection, s3_client, bucket, pdf_of_pages, ["Alpha", "Beta"])
-    provider = FakeProvider(lambda request: response(json.dumps(empty_record)))
+
+    def quote_the_contract(request: httpx2.Request) -> httpx2.Response:
+        word = "Alpha" if "Alpha" in request.content.decode() else "Beta"
+        empty_record["non_compete"] = {"evidence": [{"text": word}], "present": True}
+        return response(json.dumps(empty_record))
+
+    provider = FakeProvider(quote_the_contract)
     run_id = queue_run(connection, documents, Decimal(1))
 
     (outcomes,) = work_until_run_ends(
@@ -263,10 +268,17 @@ def test_a_worker_stores_each_record_with_its_values_and_completes_the_run(
         stored = json.loads(get_object(s3_client, bucket, row[8]))
         assert stored["usage"]["completion_tokens"] == 900
     values = connection.execute(
-        "SELECT count(*), count(*) FILTER (WHERE present), max(evidence::text)"
-        " FILTER (WHERE field_name = 'non_compete') FROM field_values"
+        "SELECT count(*), count(*) FILTER (WHERE present) FROM field_values"
     ).fetchone()
-    assert values == (82, 2, '[{"text": "Alpha"}]')
+    assert values == (82, 2)
+    quotes = connection.execute(
+        "SELECT evidence FROM field_values WHERE field_name = 'non_compete'"
+        " ORDER BY extraction_id"
+    ).fetchall()
+    assert quotes == [
+        ([{"text": "Alpha", "page": 1}],),
+        ([{"text": "Beta", "page": 1}],),
+    ]
     run = connection.execute(
         "SELECT status, stop_reason, finished_at IS NOT NULL FROM runs"
     ).fetchone()
@@ -371,6 +383,63 @@ def test_output_that_does_not_load_is_kept_with_its_problems_for_review(
         (1, "structure", "json_invalid", None),
     ]
     assert connection.execute("SELECT count(*) FROM field_values").fetchone() == (0,)
+
+
+def stored_problems(connection: psycopg.Connection) -> list[Any]:
+    """Each problem stored, in order: layer, rule, field and severity."""
+    return connection.execute(
+        "SELECT layer, rule, field_name, severity FROM validation_issues"
+        " ORDER BY extraction_id, position"
+    ).fetchall()
+
+
+def test_a_record_with_an_error_is_kept_for_review_with_every_problem(
+    connection: psycopg.Connection,
+    database_url: str,
+    s3_client: "S3Client",
+    bucket: str,
+    empty_record: dict[str, Any],
+    pdf_of_pages: Callable[[list[str]], bytes],
+) -> None:
+    """Problems of two layers, a warning among them, and the record is still stored."""
+    documents = store(connection, s3_client, bucket, pdf_of_pages, ["Alpha"])
+    empty_record["insurance"] = {"evidence": [], "present": True}
+    empty_record["non_compete"] = {"evidence": [{"text": "Beta"}], "present": True}
+    provider = FakeProvider(lambda request: response(json.dumps(empty_record)))
+    run_id = queue_run(connection, documents, Decimal(1))
+
+    work_until_run_ends(connection, database_url, s3_client, bucket, run_id, provider)
+
+    (row,) = extraction_rows(connection, run_id)
+    assert row[1] == "needs_review"
+    assert row[7] is True
+    assert stored_problems(connection) == [
+        ("consistency", "clause_without_quote", "insurance", "error"),
+        ("consistency", "fewer_than_two_parties", "parties", "warning"),
+        ("grounding", "quote_not_found", "non_compete", "error"),
+    ]
+
+
+def test_warnings_alone_leave_a_record_valid(
+    connection: psycopg.Connection,
+    database_url: str,
+    s3_client: "S3Client",
+    bucket: str,
+    empty_record: dict[str, Any],
+    pdf_of_pages: Callable[[list[str]], bytes],
+) -> None:
+    """A record that names no party is unusual, and is stored with the warning."""
+    documents = store(connection, s3_client, bucket, pdf_of_pages, ["Alpha"])
+    provider = FakeProvider(lambda request: response(json.dumps(empty_record)))
+    run_id = queue_run(connection, documents, Decimal(1))
+
+    work_until_run_ends(connection, database_url, s3_client, bucket, run_id, provider)
+
+    (row,) = extraction_rows(connection, run_id)
+    assert row[1] == "valid"
+    assert stored_problems(connection) == [
+        ("consistency", "fewer_than_two_parties", "parties", "warning")
+    ]
 
 
 def test_a_run_stopped_by_its_ceiling_goes_on_once_the_ceiling_is_raised(
@@ -597,6 +666,8 @@ def test_a_contract_leaves_one_trace_with_a_span_for_each_step(
 
     by_name = finished_spans(spans)
     assert sorted(by_name) == [
+        "check consistency",
+        "check grounding",
         "check structure",
         "contract",
         "extract",
@@ -609,8 +680,9 @@ def test_a_contract_leaves_one_trace_with_a_span_for_each_step(
     (contract,) = by_name["contract"]
     (extract,) = by_name["extract"]
     assert parent_of(contract) is None
-    for name in ["read text", "extract", "check structure", "store"]:
-        assert parent_of(by_name[name][0]) == contract.context.span_id
+    for name in by_name:
+        if name not in ["contract", "model call"]:
+            assert parent_of(by_name[name][0]) == contract.context.span_id
     assert parent_of(by_name["model call"][0]) == extract.context.span_id
     trace_ids = set()
     for spans_of_name in by_name.values():
@@ -637,6 +709,38 @@ def test_a_contract_leaves_one_trace_with_a_span_for_each_step(
     assert extract.attributes["docintel.from_cache"] is False
     for text in texts_in(by_name):
         assert "Alpha" not in text
+
+
+def test_each_check_has_its_problems_on_its_span_and_quotes_nothing(
+    connection: psycopg.Connection,
+    database_url: str,
+    s3_client: "S3Client",
+    bucket: str,
+    empty_record: dict[str, Any],
+    pdf_of_pages: Callable[[list[str]], bytes],
+    spans: InMemorySpanExporter,
+) -> None:
+    """A problem is named by its field and rule, as its message can hold a quote."""
+    documents = store(connection, s3_client, bucket, pdf_of_pages, ["Alpha"])
+    empty_record["non_compete"] = {"evidence": [{"text": "Beta"}], "present": True}
+    provider = FakeProvider(lambda request: response(json.dumps(empty_record)))
+    run_id = queue_run(connection, documents, Decimal(1))
+
+    work_until_run_ends(connection, database_url, s3_client, bucket, run_id, provider)
+
+    by_name = finished_spans(spans)
+    problems = {}
+    for name in ["check structure", "check consistency", "check grounding"]:
+        (span,) = by_name[name]
+        assert span.attributes is not None
+        problems[name] = span.attributes["docintel.problems"]
+    assert problems == {
+        "check structure": (),
+        "check consistency": ("parties: fewer_than_two_parties",),
+        "check grounding": ("non_compete: quote_not_found",),
+    }
+    for text in texts_in(by_name):
+        assert "Beta" not in text
 
 
 def test_a_run_that_asks_for_it_sends_the_request_and_the_answer(

@@ -208,8 +208,8 @@ def add_extraction(
         for position, problem in enumerate(extraction.problems):
             connection.execute(
                 "INSERT INTO validation_issues"
-                " (extraction_id, position, layer, rule, field_name, message)"
-                " VALUES (%s, %s, %s, %s, %s, %s)",
+                " (extraction_id, position, layer, rule, field_name, message,"
+                " severity) VALUES (%s, %s, %s, %s, %s, %s, %s)",
                 (
                     extraction_id,
                     position,
@@ -217,6 +217,7 @@ def add_extraction(
                     problem.rule,
                     problem.field,
                     problem.message,
+                    problem.severity.value,
                 ),
             )
     return extraction_id
