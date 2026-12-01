@@ -1,6 +1,7 @@
 """Tests for the result files and the report computed from them."""
 
 import random
+from dataclasses import replace
 from decimal import Decimal
 from pathlib import Path
 
@@ -10,6 +11,9 @@ from docintel.domain.fields import ALL_FIELDS, FieldType
 from docintel.evaluation.metrics import add_up_by_field, score_report
 from docintel.evaluation.report import (
     ContractResult,
+    CountsByContract,
+    OutputRow,
+    ScoreRow,
     compute_report,
     export_run,
     intervals_from_files,
@@ -18,15 +22,11 @@ from docintel.evaluation.report import (
 from docintel.evaluation.scoring import Counts
 
 
-def made_up_run(
-    contracts: int, seed: int
-) -> tuple[
-    list[tuple[str, str, int, int, int, str | None]], dict[str, dict[str, Counts]]
-]:
+def made_up_run(contracts: int, seed: int) -> tuple[list[ScoreRow], CountsByContract]:
     """Counts for every field of some contracts: as score rows, and by contract."""
     generator = random.Random(seed)
-    rows: list[tuple[str, str, int, int, int, str | None]] = []
-    by_contract: dict[str, dict[str, Counts]] = {}
+    rows: list[ScoreRow] = []
+    by_contract: CountsByContract = {}
     for number in range(contracts):
         contract = f"contract_{number}.pdf"
         by_contract[contract] = {}
@@ -75,12 +75,28 @@ def contract_results(names: list[str]) -> list[ContractResult]:
     return results
 
 
+def first_outputs(names: list[str]) -> list[OutputRow]:
+    """The answer of each contract, every other one of them from the cache."""
+    rows: list[OutputRow] = []
+    for number, name in enumerate(names):
+        from_cache = number % 2 == 0
+        cost = Decimal("0.0010")
+        rows.append((name, "first", True, from_cache, 1000, 200, 100, cost, 1.0))
+    return rows
+
+
+def export(folder: Path, rows: list[ScoreRow], results: list[ContractResult]) -> None:
+    """Writes the files of a run with no repairs, where the checks found nothing."""
+    names = [result.contract for result in results]
+    export_run(folder, rows, rows, results, first_outputs(names), [])
+
+
 def test_the_sql_scores_equal_the_python_scores_on_the_same_counts(
     tmp_path: Path,
 ) -> None:
     """Two separate ways of computing the scores must agree to the last digit."""
     rows, by_contract = made_up_run(contracts=60, seed=7)
-    export_run(tmp_path, rows, contract_results(list(by_contract)))
+    export(tmp_path, rows, contract_results(list(by_contract)))
 
     sql = compute_report(tmp_path)
     python = score_report(add_up_by_field(list(by_contract.values())))
@@ -102,7 +118,7 @@ def test_the_sql_scores_equal_the_python_scores_on_the_same_counts(
 def test_the_report_counts_contracts_skips_and_cost(tmp_path: Path) -> None:
     """Answered out of attempted, the failure's reason, the skips and the money."""
     rows, by_contract = made_up_run(contracts=10, seed=3)
-    export_run(tmp_path, rows, contract_results(list(by_contract)))
+    export(tmp_path, rows, contract_results(list(by_contract)))
 
     report = compute_report(tmp_path)
 
@@ -121,10 +137,39 @@ def test_the_report_counts_contracts_skips_and_cost(tmp_path: Path) -> None:
     assert report.seconds_median == 4.5
 
 
+def test_a_repair_called_for_a_cached_answer_is_counted_as_spent(
+    tmp_path: Path,
+) -> None:
+    """What a run spent is added up by answer, not by contract."""
+    rows, by_contract = made_up_run(contracts=1, seed=3)
+    outputs: list[OutputRow] = [
+        ("a.pdf", "first", False, True, 1000, 0, 100, Decimal("0.0010"), 0.1),
+        ("a.pdf", "repair", True, False, 1200, 0, 100, Decimal("0.0007"), 3.0),
+    ]
+    results = contract_results(list(by_contract))
+
+    export_run(tmp_path, rows, rows, results, outputs, [])
+
+    assert compute_report(tmp_path).spent_usd == Decimal("0.0007")
+
+
+def test_a_reason_is_exported_as_it_is_whatever_it_holds(tmp_path: Path) -> None:
+    """A provider's refusal can have quotes, commas and line breaks in it."""
+    reason = 'refused: "too long",\nsee\r\nthe manual'
+    rows, by_contract = made_up_run(contracts=1, seed=3)
+    results = [
+        replace(result, reason=reason) for result in contract_results(list(by_contract))
+    ]
+
+    export(tmp_path, rows, results)
+
+    assert compute_report(tmp_path).unanswered == [("contract_0.pdf", "failed", reason)]
+
+
 def test_the_report_is_written_as_markdown_and_csv(tmp_path: Path) -> None:
     """Both files hold every field, with intervals, next to the result files."""
     rows, by_contract = made_up_run(contracts=20, seed=5)
-    export_run(tmp_path, rows, contract_results(list(by_contract)))
+    export(tmp_path, rows, contract_results(list(by_contract)))
 
     write_report(
         tmp_path,
@@ -132,12 +177,14 @@ def test_the_report_is_written_as_markdown_and_csv(tmp_path: Path) -> None:
         ["Run of a made-up configuration."],
         compute_report(tmp_path),
         intervals_from_files(tmp_path),
+        ["## Validation", "", "What the checks found."],
     )
 
     markdown = (tmp_path / "report.md").read_text(encoding="utf-8")
     assert markdown.startswith("# a configuration on dev\n")
     assert "Contracts answered: **19 of 20**" in markdown
     assert "timed out on the last of 4 attempts" in markdown
+    assert markdown.endswith("\n\n## Validation\n\nWhat the checks found.\n")
     for field in ALL_FIELDS:
         assert f"| `{field.name}` |" in markdown
     csv_lines = (tmp_path / "report.csv").read_text(encoding="utf-8").splitlines()
@@ -145,6 +192,9 @@ def test_the_report_is_written_as_markdown_and_csv(tmp_path: Path) -> None:
     assert len(csv_lines) == 1 + 41 + 6 + 2
     assert sorted(path.name for path in tmp_path.iterdir()) == [
         "contracts.parquet",
+        "first_scores.parquet",
+        "outputs.parquet",
+        "problems.parquet",
         "report.csv",
         "report.md",
         "scores.parquet",

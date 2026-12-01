@@ -20,8 +20,24 @@ from docintel.evaluation.intervals import (
 from docintel.evaluation.metrics import LOW_SUPPORT_LIMIT, Scores
 from docintel.evaluation.scoring import Counts
 
+# The scores of the answers the contracts ended with, and of the model's first ones.
 SCORES_FILE = "scores.parquet"
+FIRST_SCORES_FILE = "first_scores.parquet"
 CONTRACTS_FILE = "contracts.parquet"
+OUTPUTS_FILE = "outputs.parquet"
+PROBLEMS_FILE = "problems.parquet"
+
+# The rows of the result files.
+# A contract, one of its fields, the three counts, and the skip rule or None.
+type ScoreRow = tuple[str, str, int, int, int, str | None]
+# A contract, first or repair, whether it passed the checks and came from the cache,
+# the tokens in, those of them cached, the tokens out, the cost and the seconds.
+type OutputRow = tuple[str, str, bool, bool, int, int, int, Decimal, float]
+# A contract, first or repair, the layer, the rule, the field and the severity.
+type ProblemRow = tuple[str, str, str, str, str | None, str]
+
+# For each contract, the counts of each of its fields that is not skipped.
+type CountsByContract = dict[str, dict[str, Counts]]
 
 
 @dataclass(frozen=True)
@@ -72,37 +88,23 @@ class SqlReport:
 
 def export_run(
     folder: Path,
-    scores: list[tuple[str, str, int, int, int, str | None]],
+    scores: list[ScoreRow],
+    first_scores: list[ScoreRow],
     contracts: list[ContractResult],
+    outputs: list[OutputRow],
+    problems: list[ProblemRow],
 ) -> None:
-    """Writes the run's counts and contracts as Parquet files in the folder.
+    """Writes everything the report is computed from as Parquet files in the folder.
 
     Args:
         folder: Where the files go, next to the report made from them.
-        scores: For each field of each contract: the contract, the field, the
-            three counts and the skip rule, None when it was scored.
+        scores: The counts of each field of each contract, on its final answer.
+        first_scores: The same, on the first answer of the model.
         contracts: How each contract of the run ended.
+        outputs: The model's answers, first and repair.
+        problems: What the checks found in those answers.
     """
     folder.mkdir(parents=True, exist_ok=True)
-    positions = {}
-    types = {}
-    for position, field in enumerate(ALL_FIELDS):
-        positions[field.name] = position
-        types[field.name] = field.type.value
-    score_rows = []
-    for contract, field_name, true_pos, false_pos, false_neg, rule in scores:
-        score_rows.append(
-            (
-                contract,
-                positions[field_name],
-                field_name,
-                types[field_name],
-                true_pos,
-                false_pos,
-                false_neg,
-                rule,
-            )
-        )
     contract_rows = []
     for result in contracts:
         contract_rows.append(
@@ -122,20 +124,41 @@ def export_run(
     # DuckDB inserts Python rows one at a time; a CSV file it reads in one pass.
     with tempfile.TemporaryDirectory() as temporary, duckdb.connect() as database:
         tables = (
-            (SCORES_FILE, SCORES_COLUMNS, score_rows),
+            (SCORES_FILE, SCORES_COLUMNS, with_field_columns(scores)),
+            (FIRST_SCORES_FILE, SCORES_COLUMNS, with_field_columns(first_scores)),
             (CONTRACTS_FILE, CONTRACTS_COLUMNS, contract_rows),
+            (OUTPUTS_FILE, OUTPUTS_COLUMNS, outputs),
+            (PROBLEMS_FILE, PROBLEMS_COLUMNS, problems),
         )
         for file_name, columns, rows in tables:
             csv_path = Path(temporary) / "rows.csv"
             with csv_path.open("w", encoding="utf-8", newline="") as file:
-                csv.writer(file).writerows(rows)
+                csv.writer(file, lineterminator="\n").writerows(rows)
             # COPY takes no parameters; both paths are ours, so they are quoted here.
             source = csv_path.as_posix().replace("'", "''")
             target = (folder / file_name).as_posix().replace("'", "''")
+            # The format is stated, as it cannot be guessed from a file with no rows,
+            # nor from one with line breaks in its values.
             database.execute(
-                f"COPY (SELECT * FROM read_csv('{source}', header = false,"
+                f"COPY (SELECT * FROM read_csv('{source}', auto_detect = false,"
+                " header = false, delim = ',', quote = '\"', escape = '\"',"
                 f" columns = {columns}, nullstr = '')) TO '{target}' (FORMAT parquet)"
             )
+
+
+def with_field_columns(scores: list[ScoreRow]) -> list[tuple[object, ...]]:
+    """Adds the position and the type of its field to each row, for the report's SQL."""
+    positions = {}
+    types = {}
+    for position, field in enumerate(ALL_FIELDS):
+        positions[field.name] = position
+        types[field.name] = field.type.value
+    rows: list[tuple[object, ...]] = []
+    for contract, field_name, *counts_and_rule in scores:
+        position = positions[field_name]
+        field_type = types[field_name]
+        rows.append((contract, position, field_name, field_type, *counts_and_rule))
+    return rows
 
 
 SCORES_COLUMNS = {
@@ -162,6 +185,27 @@ CONTRACTS_COLUMNS = {
     "total_seconds": "DOUBLE",
 }
 
+OUTPUTS_COLUMNS = {
+    "contract": "VARCHAR",
+    "kind": "VARCHAR",
+    "passed": "BOOLEAN",
+    "from_cache": "BOOLEAN",
+    "input_tokens": "INTEGER",
+    "cached_input_tokens": "INTEGER",
+    "output_tokens": "INTEGER",
+    "cost_usd": "DECIMAL(12, 6)",
+    "seconds": "DOUBLE",
+}
+
+PROBLEMS_COLUMNS = {
+    "contract": "VARCHAR",
+    "output_kind": "VARCHAR",
+    "layer": "VARCHAR",
+    "rule": "VARCHAR",
+    "field_name": "VARCHAR",
+    "severity": "VARCHAR",
+}
+
 
 # The three scores from summed counts, with nothing to divide by giving NULL.
 SCORES_SQL = """
@@ -185,6 +229,7 @@ def compute_report(folder: Path) -> SqlReport:
     # DuckDB refuses a parameter a query does not use, so each file has its own.
     scores_file = {"scores": (folder / SCORES_FILE).as_posix()}
     contracts_file = {"contracts": (folder / CONTRACTS_FILE).as_posix()}
+    outputs_file = {"outputs": (folder / OUTPUTS_FILE).as_posix()}
     with duckdb.connect() as database:
         by_field = []
         for row in database.execute(
@@ -232,11 +277,17 @@ def compute_report(folder: Path) -> SqlReport:
         summary = database.execute(
             "SELECT count(*), count(*) FILTER (WHERE answered),"
             " coalesce(sum(cost_usd), 0),"
-            " coalesce(sum(cost_usd) FILTER (WHERE NOT from_cache), 0),"
             " avg(total_seconds), median(total_seconds),"
             " quantile_cont(total_seconds, 0.95)"
             " FROM read_parquet($contracts)",
             contracts_file,
+        ).fetchone()
+        # Counted by answer, as a contract's first can be from the cache and its
+        # repair a new call.
+        spent = database.execute(
+            "SELECT coalesce(sum(cost_usd), 0) FROM read_parquet($outputs)"
+            " WHERE NOT from_cache",
+            outputs_file,
         ).fetchone()
         statuses = dict(
             database.execute(
@@ -252,7 +303,8 @@ def compute_report(folder: Path) -> SqlReport:
         ).fetchall()
 
     # An aggregate without GROUP BY always gives one row.
-    assert micro_row is not None and macro_row is not None and summary is not None
+    assert micro_row is not None and macro_row is not None
+    assert summary is not None and spent is not None
     return SqlReport(
         by_field=by_field,
         by_field_type=by_field_type,
@@ -264,10 +316,10 @@ def compute_report(folder: Path) -> SqlReport:
         statuses=statuses,
         unanswered=[(row[0], row[1], row[2]) for row in unanswered],
         cost_usd=summary[2],
-        spent_usd=summary[3],
-        seconds_mean=summary[4],
-        seconds_median=summary[5],
-        seconds_95th=summary[6],
+        spent_usd=spent[0],
+        seconds_mean=summary[3],
+        seconds_median=summary[4],
+        seconds_95th=summary[5],
     )
 
 
@@ -293,19 +345,25 @@ def intervals_from_files(folder: Path) -> IntervalReport:
     Done in Python with the same code as every other interval, because drawing
     1,000 samples of contracts is awkward to say in SQL.
     """
+    counts_by_contract = counts_from_file(folder / SCORES_FILE)
+    return report_intervals(counts_by_contract, RESAMPLING_SEED, DRAWS)
+
+
+def counts_from_file(path: Path) -> CountsByContract:
+    """Reads the counts back from a file of scores."""
     with duckdb.connect() as database:
         rows = database.execute(
             "SELECT contract, field_name, true_positives, false_positives,"
             " false_negatives FROM read_parquet($scores)"
             " WHERE skip_rule IS NULL",
-            {"scores": (folder / SCORES_FILE).as_posix()},
+            {"scores": path.as_posix()},
         ).fetchall()
-    counts_by_contract: dict[str, dict[str, Counts]] = {}
+    counts_by_contract: CountsByContract = {}
     for contract, field_name, true_pos, false_pos, false_neg in rows:
         counts_by_contract.setdefault(contract, {})[field_name] = Counts(
             true_pos, false_pos, false_neg
         )
-    return report_intervals(counts_by_contract, RESAMPLING_SEED, DRAWS)
+    return counts_by_contract
 
 
 def percent(value: float | None) -> str:
@@ -345,8 +403,18 @@ def write_report(
     about: list[str],
     report: SqlReport,
     intervals: IntervalReport,
+    validation: list[str],
 ) -> None:
-    """Writes report.md and report.csv into the folder of the result files."""
+    """Writes report.md and report.csv into the folder of the result files.
+
+    Args:
+        folder: The folder of the result files.
+        title: The title of the report.
+        about: What the run was, one sentence in each.
+        report: What was computed from the result files.
+        intervals: The intervals of its scores.
+        validation: The lines of the section on validation.
+    """
     lines = [f"# {title}", ""]
     for sentence in about:
         lines.append(f"- {sentence}")
@@ -435,6 +503,7 @@ def write_report(
         lines += table(["Contract", "Status", "Why"], unanswered_rows)
     else:
         lines.append("None.")
+    lines += ["", *validation]
     (folder / "report.md").write_text(
         "\n".join(lines) + "\n", encoding="utf-8", newline="\n"
     )

@@ -51,6 +51,10 @@ from docintel.evaluation.stored_gold import (
     read_gold_row,
     score_rows,
 )
+from docintel.evaluation.validation_report import (
+    compute_validation,
+    validation_lines,
+)
 from docintel.extraction.client import make_sdk
 from docintel.extraction.prices import PRICES_PATH, read_price_list, read_prices
 from docintel.parsing.pdfium import PARSER_NAME, PARSER_VERSION
@@ -66,7 +70,10 @@ from docintel.storage.objects import make_s3_client
 from docintel.storage.runs import add_run, find_stored_text, resume_run
 from docintel.storage.scores import (
     read_extractions,
+    read_first_records,
     read_gold_values,
+    read_outputs,
+    read_problems,
     read_run,
     read_scores,
     replace_gold_values,
@@ -486,6 +493,7 @@ def report_run(
 
     fields = {field.name: field for field in ALL_FIELDS}
     extractions = read_extractions(connection, run_id)
+    first_records = read_first_records(connection, run_id)
     gold_values = []
     for extraction in extractions:
         for gold_row in gold_rows(gold_by_file_name[extraction.file_name]):
@@ -504,9 +512,14 @@ def report_run(
                 gold_by_field[field_name] = read_gold_row(
                     fields[field_name], kind, rule, values
                 )
-            answers = answers_of_record(extraction.record)
-            for score_row in score_rows(gold_by_field, answers):
-                score_values.append((extraction.extraction_id, *score_row))
+            extraction_id = extraction.extraction_id
+            records = {
+                "first": first_records.get(extraction_id),
+                "final": extraction.record,
+            }
+            for output, record in records.items():
+                for score_row in score_rows(gold_by_field, answers_of_record(record)):
+                    score_values.append((extraction_id, output, *score_row))
             reason = None
             if extraction.record is None:
                 reason = extraction.reason
@@ -527,9 +540,17 @@ def report_run(
         replace_scores(connection, run_id, score_values)
 
     folder = reports_folder / f"{run.config_name}-{run.contract_list}-{run_id}"
-    export_run(folder, read_scores(connection, run_id), contracts)
+    export_run(
+        folder,
+        read_scores(connection, run_id, "final"),
+        read_scores(connection, run_id, "first"),
+        contracts,
+        read_outputs(connection, run_id),
+        read_problems(connection, run_id),
+    )
     report = compute_report(folder)
     intervals = intervals_from_files(folder)
+    validation = validation_lines(compute_validation(folder))
     model = run.config["model"]["name"]
     about = [
         f"Run `{run_id}` of configuration `{run.config_name}` on the"
@@ -540,7 +561,7 @@ def report_run(
         f" ${run.cost_ceiling_usd:.2f}.",
     ]
     title = f"{run.config_name} on {run.contract_list}"
-    write_report(folder, title, about, report, intervals)
+    write_report(folder, title, about, report, intervals, validation)
     return folder
 
 

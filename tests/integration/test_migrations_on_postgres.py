@@ -69,6 +69,7 @@ def test_the_first_run_applies_every_file_and_a_second_run_applies_none(
         "0008_problem_severity.sql",
         "0009_cached_responses.sql",
         "0010_model_outputs.sql",
+        "0011_scores_of_first_answers.sql",
     ]
     assert second_run == []
     assert table_names(database_url) >= FIRST_TABLES

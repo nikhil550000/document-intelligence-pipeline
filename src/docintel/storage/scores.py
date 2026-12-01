@@ -131,17 +131,70 @@ def read_extractions(
     return [ExtractionRow(*row) for row in rows]
 
 
+def read_first_records(
+    connection: psycopg.Connection[TupleRow], run_id: UUID
+) -> dict[int, dict[str, Any] | None]:
+    """Reads the record of each extraction's first output, None if it did not load.
+
+    An extraction whose calls all failed has no output, so it is not among them.
+    """
+    rows = connection.execute(
+        "SELECT extraction_id, model_outputs.record FROM model_outputs"
+        " JOIN extractions ON extractions.id = extraction_id"
+        " WHERE run_id = %s AND kind = 'first'",
+        (run_id,),
+    ).fetchall()
+    return {row[0]: row[1] for row in rows}
+
+
+def read_outputs(
+    connection: psycopg.Connection[TupleRow], run_id: UUID
+) -> list[tuple[str, str, bool, bool, int, int, int, Decimal, float]]:
+    """Reads every output of a run, as the rows of its result file."""
+    rows = connection.execute(
+        "SELECT file_name, kind, passed, model_outputs.from_cache,"
+        " model_outputs.input_tokens, model_outputs.cached_input_tokens,"
+        " model_outputs.output_tokens, model_outputs.cost_usd, seconds"
+        " FROM model_outputs JOIN extractions ON extractions.id = extraction_id"
+        " JOIN documents ON documents.id = document_id"
+        " WHERE run_id = %s ORDER BY file_name, kind",
+        (run_id,),
+    ).fetchall()
+    return [
+        (row[0], row[1], row[2], row[3], row[4], row[5], row[6], row[7], row[8])
+        for row in rows
+    ]
+
+
+def read_problems(
+    connection: psycopg.Connection[TupleRow], run_id: UUID
+) -> list[tuple[str, str, str, str, str | None, str]]:
+    """Reads every problem found in a run, as the rows of its result file.
+
+    Their messages are left out: they can quote the contract.
+    """
+    rows = connection.execute(
+        "SELECT file_name, output_kind, layer, rule, field_name, severity"
+        " FROM validation_issues JOIN extractions ON extractions.id = extraction_id"
+        " JOIN documents ON documents.id = document_id"
+        " WHERE run_id = %s ORDER BY file_name, output_kind, position",
+        (run_id,),
+    ).fetchall()
+    return [(row[0], row[1], row[2], row[3], row[4], row[5]) for row in rows]
+
+
 def replace_scores(
     connection: psycopg.Connection[TupleRow],
     run_id: UUID,
-    rows: list[tuple[int, str, int, int, int, str | None]],
+    rows: list[tuple[int, str, str, int, int, int, str | None]],
 ) -> None:
     """Writes the counts of every field of a run's extractions, replacing older ones.
 
     Args:
         connection: The database.
         run_id: The run whose scores are replaced, all at once.
-        rows: Extraction, field, the three counts and the skip rule.
+        rows: Extraction, first or final answer, field, the three counts and the
+            skip rule.
     """
     with connection.transaction(), connection.cursor() as cursor:
         cursor.execute(
@@ -150,23 +203,30 @@ def replace_scores(
             (run_id,),
         )
         with cursor.copy(
-            "COPY scores (extraction_id, field_name, true_positives, false_positives,"
-            " false_negatives, skip_rule) FROM STDIN"
+            "COPY scores (extraction_id, output, field_name, true_positives,"
+            " false_positives, false_negatives, skip_rule) FROM STDIN"
         ) as copy:
             for row in rows:
                 copy.write_row(row)
 
 
 def read_scores(
-    connection: psycopg.Connection[TupleRow], run_id: UUID
+    connection: psycopg.Connection[TupleRow], run_id: UUID, output: str
 ) -> list[tuple[str, str, int, int, int, str | None]]:
-    """Reads the stored counts of a run: contract, field, the three counts, rule."""
+    """Reads the stored counts of a run: contract, field, the three counts, rule.
+
+    Args:
+        connection: The database.
+        run_id: The run.
+        output: "first" for the counts of the first answers, "final" for those of
+            the answers the contracts ended with.
+    """
     rows = connection.execute(
         "SELECT documents.file_name, scores.field_name, true_positives,"
         " false_positives, false_negatives, skip_rule"
         " FROM scores JOIN extractions ON extractions.id = scores.extraction_id"
         " JOIN documents ON documents.id = extractions.document_id"
-        " WHERE extractions.run_id = %s ORDER BY 1, 2",
-        (run_id,),
+        " WHERE extractions.run_id = %s AND output = %s ORDER BY 1, 2",
+        (run_id, output),
     ).fetchall()
     return [(row[0], row[1], row[2], row[3], row[4], row[5]) for row in rows]

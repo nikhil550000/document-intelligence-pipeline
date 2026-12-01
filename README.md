@@ -103,6 +103,14 @@ uv run docintel report <run id>
 
 `docintel run` and `docintel resume` do this at their end; the command does it again for any finished run. It scores every contract of a finished run against CUAD's answers, stores the counts in Postgres, exports them as Parquet files, and computes the report from those files with [DuckDB](https://duckdb.org/) SQL: precision, recall and F1 per field, per field type and overall, each with a 95% interval found by drawing the contracts again at random 1,000 times. A contract that has no record, because its calls failed or its answer did not have the shape of a record, counts as answering nothing, so what CUAD has in it is missed. The report is written as Markdown and CSV into `reports/`, next to the Parquet files it was computed from, so anyone can compute it again without the database. A run stopped by its ceiling is not reported.
 
+Every report has a section on validation, which measures what the checks and the repairs are worth:
+
+- the problems found in the first answers, by layer and rule, with the warnings apart;
+- how many contracts ended valid, repaired, for review or failed, and the straight-through rate: the share that ended valid or repaired, and need no reviewer;
+- the scores of the first answers next to those of the final ones, with the change and its 95% interval, over every contract and over those with a repair;
+- the scores of the records that need review next to the others'. If they are not clearly worse, the flag sends reviewers to the wrong records, and the report says so;
+- what the repairs took: calls, tokens, cost and time.
+
 ### Run the checks
 
 ```

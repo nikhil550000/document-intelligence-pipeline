@@ -24,10 +24,11 @@ from docintel.evaluation.gold import (
     NoAnswer,
     PartyNames,
 )
-from docintel.evaluation.metrics import add_up_by_field
+from docintel.evaluation.metrics import Scores, add_up_by_field
 from docintel.evaluation.report import compute_report
 from docintel.evaluation.scoring import score_contract
 from docintel.evaluation.stored_gold import answers_of_record, value_as_json
+from docintel.evaluation.validation_report import compute_validation
 from docintel.storage.documents import add_document
 from docintel.storage.runs import (
     Extraction,
@@ -150,10 +151,12 @@ def test_a_failed_contract_reaches_the_report_as_missed_answers(
     markdown = (folder / "report.md").read_text(encoding="utf-8")
     assert "Contracts answered: **1 of 2**" in markdown
     assert "| failed.pdf | failed | timed out on the last of 4 attempts |" in markdown
+    # On its first answer too, so a failure changes nothing between the two.
     stored = connection.execute(
-        "SELECT sum(false_negatives) FROM scores WHERE field_name = 'parties'"
-    ).fetchone()
-    assert stored == (2,)
+        "SELECT output, sum(false_negatives) FROM scores"
+        " WHERE field_name = 'parties' GROUP BY output ORDER BY output"
+    ).fetchall()
+    assert stored == [("final", 2), ("first", 2)]
 
 
 def test_a_contract_whose_answers_do_not_load_is_reported_with_why_the_last_did_not(
@@ -179,6 +182,56 @@ def test_a_contract_whose_answers_do_not_load_is_reported_with_why_the_last_did_
     assert compute_report(folder).unanswered == [
         ("a.pdf", "needs_review", "It was cut off.")
     ]
+
+
+def test_a_repair_is_reported_as_what_it_changed_from_the_first_answer(
+    connection: psycopg.Connection, tmp_path: Path, empty_record: dict[str, Any]
+) -> None:
+    """Both answers stored, scored, exported and compared; the report has both."""
+    gold = {"a.pdf": nothing_labelled(), "b.pdf": nothing_labelled()}
+    for contract in gold:
+        gold[contract]["governing_law"] = AcceptedValues(("Nevada",))
+    run_id = new_run(connection)
+    empty_record["governing_law"]["value"] = "Nevada"
+    right = extraction(document(connection, "a.pdf"), empty_record, None)
+    add_extraction(connection, run_id, right)
+    empty_record["governing_law"]["value"] = "Texas"
+    wrong = extraction(document(connection, "b.pdf"), empty_record, None)
+    error = Problem("grounding", "quote_not_found", "governing_law", "Not there.")
+    first = replace(wrong.outputs[0], from_cache=True, problems=[error])
+    repair = replace(right.outputs[0], kind="repair", cost_usd=Decimal("0.002"))
+    repaired = replace(
+        right,
+        document_id=wrong.document_id,
+        status="repaired",
+        outputs=[first, repair],
+        cost_usd=Decimal("0.003"),
+    )
+    add_extraction(connection, run_id, repaired)
+    finish_run(connection, run_id, "complete", None)
+
+    folder = report_run(connection, run_id, gold, tmp_path)
+
+    compared = compute_validation(folder).every_contract
+    assert compared.first.scores_by_field["governing_law"] == Scores(0.5, 0.5, 0.5)
+    assert compared.final.scores_by_field["governing_law"] == Scores(1.0, 1.0, 1.0)
+    # The report's own scores are those of the answers the contracts ended with.
+    report = compute_report(folder)
+    lines = {line.name: line for line in report.by_field}
+    assert lines["governing_law"].scores.f1 == 1.0
+    assert report.cost_usd == Decimal("0.004")
+    # The first answer of b was from the cache, so what it cost was not spent.
+    assert report.spent_usd == Decimal("0.003")
+    markdown = (folder / "report.md").read_text(encoding="utf-8")
+    assert (
+        "| `governing_law` | 50.0 / 50.0 / 50.0 | 100.0 / 100.0 / 100.0 |" in markdown
+    )
+    assert "| grounding | quote_not_found | error | 1 | 1 |" in markdown
+    assert "**Straight-through rate: 100.0%**" in markdown
+    stored = connection.execute(
+        "SELECT output, sum(true_positives) FROM scores GROUP BY output ORDER BY 1"
+    ).fetchall()
+    assert stored == [("final", 2), ("first", 1)]
 
 
 def test_a_run_that_did_not_finish_is_not_reported(
