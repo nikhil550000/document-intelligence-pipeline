@@ -1,5 +1,6 @@
 """Tests for applying the SQL files to a real Postgres."""
 
+import shutil
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
@@ -10,7 +11,9 @@ from docintel.storage.migrations import (
     MIGRATIONS_FOLDER,
     MigrationError,
     apply_migrations,
+    list_migration_files,
 )
+from docintel.storage.runs import find_cached_response
 
 FIRST_TABLES = {
     "documents",
@@ -63,9 +66,55 @@ def test_the_first_run_applies_every_file_and_a_second_run_applies_none(
         "0006_runs_code.sql",
         "0007_runs_trace_text.sql",
         "0008_problem_severity.sql",
+        "0009_cached_responses.sql",
     ]
     assert second_run == []
     assert table_names(database_url) >= FIRST_TABLES
+
+
+def apply_files_up_to(database_url: str, last_number: int, folder: Path) -> None:
+    """Brings the database to how it was before the files after a number existed."""
+    for path in list_migration_files(MIGRATIONS_FOLDER):
+        if int(path.name[:4]) <= last_number:
+            shutil.copy(path, folder)
+    apply_migrations(database_url, folder)
+
+
+def add_old_extraction(
+    connection: psycopg.Connection, request_sha256: str, response_sha256: str
+) -> None:
+    """Writes a run of one contract as it was stored before the answers had a table."""
+    connection.execute(
+        "WITH run AS ("
+        " INSERT INTO runs (config_name, config, git_commit, contract_list,"
+        " cost_ceiling_usd) VALUES ('a-config', '{}', %s, 'smoke', 1) RETURNING id),"
+        " document AS ("
+        " INSERT INTO documents (sha256, file_name, byte_size) VALUES (%s, 'a.pdf', 9)"
+        " ON CONFLICT (sha256) DO UPDATE SET byte_size = 9 RETURNING id)"
+        " INSERT INTO extractions (run_id, document_id, status, record, model,"
+        " prompt_version, schema_version, request_sha256, response_sha256, from_cache,"
+        " input_tokens, cached_input_tokens, output_tokens, cost_usd, extract_seconds,"
+        " total_seconds) SELECT run.id, document.id, 'valid', '{}', 'a-model', '1',"
+        " '1', %s, %s, false, 100, 20, 50, 0.01, 2, 2.5 FROM run, document",
+        ("a" * 40, "b" * 64, request_sha256, response_sha256),
+    )
+
+
+def test_answers_stored_before_their_table_existed_are_found_in_it(
+    database_url: str, tmp_path: Path
+) -> None:
+    """Each request once, with the answer it got first, so nothing is paid for again."""
+    apply_files_up_to(database_url, 8, tmp_path)
+    with psycopg.connect(database_url, autocommit=True) as connection:
+        add_old_extraction(connection, "1" * 64, "c" * 64)
+        add_old_extraction(connection, "1" * 64, "d" * 64)
+        add_old_extraction(connection, "2" * 64, "e" * 64)
+
+        apply_migrations(database_url, MIGRATIONS_FOLDER)
+
+        assert find_cached_response(connection, "1" * 64) == "c" * 64
+        assert find_cached_response(connection, "2" * 64) == "e" * 64
+        assert find_cached_response(connection, "3" * 64) is None
 
 
 def test_only_the_new_file_is_applied(database_url: str, tmp_path: Path) -> None:

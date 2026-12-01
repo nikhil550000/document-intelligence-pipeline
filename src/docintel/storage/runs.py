@@ -153,15 +153,25 @@ def find_cached_response(
 ) -> str | None:
     """Returns the hash of a response already received for this exact request."""
     row = connection.execute(
-        "SELECT response_sha256 FROM extractions"
-        " WHERE request_sha256 = %s AND response_sha256 IS NOT NULL"
-        " ORDER BY id LIMIT 1",
+        "SELECT response_sha256 FROM cached_responses WHERE request_sha256 = %s",
         (request_sha256,),
     ).fetchone()
     if row is None:
         return None
     response_sha256: str = row[0]
     return response_sha256
+
+
+def add_cached_response(
+    connection: psycopg.Connection[TupleRow], request_sha256: str, response_sha256: str
+) -> None:
+    """Lets the response be found from now on by the request that got it."""
+    # Two workers can send the same request at once; the first answer is kept.
+    connection.execute(
+        "INSERT INTO cached_responses (request_sha256, response_sha256)"
+        " VALUES (%s, %s) ON CONFLICT DO NOTHING",
+        (request_sha256, response_sha256),
+    )
 
 
 def add_extraction(

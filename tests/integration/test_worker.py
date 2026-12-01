@@ -45,7 +45,11 @@ from docintel.extraction.request import build_request
 from docintel.storage import jobs
 from docintel.storage.jobs import claim_job
 from docintel.storage.objects import get_object
-from docintel.storage.runs import resume_run
+from docintel.storage.runs import (
+    add_cached_response,
+    find_cached_response,
+    resume_run,
+)
 
 if TYPE_CHECKING:
     from mypy_boto3_s3 import S3Client
@@ -123,6 +127,48 @@ def test_a_second_run_takes_every_answer_from_the_cache_and_spends_nothing(
     assert replay.requests == []
     for row in extraction_rows(connection, run_id):
         assert row[1:4] == ("valid", None, True)
+
+
+def test_an_answer_is_paid_for_once_also_when_its_worker_lost_the_contract(
+    connection: psycopg.Connection,
+    database_url: str,
+    s3_client: "S3Client",
+    bucket: str,
+    empty_record: dict[str, Any],
+    pdf_of_pages: Callable[[list[str]], bytes],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The first attempt stores nothing, and the second still finds its answer."""
+    monkeypatch.setattr(jobs, "WAITS_BETWEEN_ATTEMPTS", (timedelta(0), timedelta(0)))
+    documents = store(connection, s3_client, bucket, pdf_of_pages, ["Alpha"])
+
+    def answer_after_the_job_was_given_up(request: httpx2.Request) -> httpx2.Response:
+        with psycopg.connect(database_url, autocommit=True) as other:
+            other.execute(
+                "UPDATE jobs SET taken_at = now() - interval '1 hour',"
+                " taken_until = now() - interval '1 minute'"
+            )
+            jobs.give_up_abandoned(other)
+        return response(json.dumps(empty_record))
+
+    provider = FakeProvider(answer_after_the_job_was_given_up)
+    run_id = queue_run(connection, documents, Decimal(1))
+    (outcomes,) = work_until_run_ends(
+        connection, database_url, s3_client, bucket, run_id, provider
+    )
+
+    assert outcomes == ["lost", "valid"]
+    assert len(provider.requests) == 1
+
+
+def test_of_two_answers_to_one_request_the_first_is_kept(
+    connection: psycopg.Connection,
+) -> None:
+    """Two workers can send the same request at once, for two runs of a contract."""
+    add_cached_response(connection, "1" * 64, "a" * 64)
+    add_cached_response(connection, "1" * 64, "b" * 64)
+
+    assert find_cached_response(connection, "1" * 64) == "a" * 64
 
 
 def test_a_contract_whose_calls_keep_failing_is_stored_failed_after_its_last_attempt(

@@ -29,7 +29,12 @@ from docintel.parsing.parsed_text import ParsedText
 from docintel.parsing.pdfium import PARSER_NAME, PARSER_VERSION, parse_pdf
 from docintel.storage.documents import add_document, add_parsed_text, has_parsed_text
 from docintel.storage.objects import get_object, put_object
-from docintel.storage.runs import Extraction, StoredText, find_cached_response
+from docintel.storage.runs import (
+    Extraction,
+    StoredText,
+    add_cached_response,
+    find_cached_response,
+)
 from docintel.validation.consistency import check_consistency
 from docintel.validation.grounding import check_grounding
 from docintel.validation.structure import check_structure
@@ -175,8 +180,8 @@ def extract_contract(
     """Asks the model for one contract's record, and returns what to store.
 
     A response received before for exactly this request is used again, so it
-    costs nothing and never touches the budget. A new response is kept in the
-    object store at once, so a paid answer is never lost.
+    costs nothing and never touches the budget. A new response is kept at once,
+    so a paid answer is never lost.
 
     Raises:
         CeilingReachedError: The budget cannot cover the next attempt.
@@ -201,6 +206,7 @@ def extract_contract(
         else:
             response = client.complete(request, budget)
             response_sha256 = put_object(s3_client, bucket, response)
+            add_cached_response(connection, request_key, response_sha256)
         completion = read_completion(response)
         # The list price of the answer, also when it came from the cache, so
         # that configurations compare on what their answers cost.
