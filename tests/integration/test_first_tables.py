@@ -1,23 +1,12 @@
 """Tests for the rules the first tables enforce on the rows written to them."""
 
-from collections.abc import Iterator
 from uuid import UUID
 
 import psycopg
 import pytest
 
-from docintel.storage.migrations import MIGRATIONS_FOLDER, apply_migrations
-
 SHA256 = "a" * 64
 GIT_COMMIT = "b" * 40
-
-
-@pytest.fixture
-def connection(database_url: str) -> Iterator[psycopg.Connection]:
-    """A connection to a database that has the first tables."""
-    apply_migrations(database_url, MIGRATIONS_FOLDER)
-    with psycopg.connect(database_url, autocommit=True) as connection:
-        yield connection
 
 
 def insert_document(connection: psycopg.Connection) -> UUID:

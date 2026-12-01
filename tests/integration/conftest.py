@@ -7,11 +7,18 @@ from typing import TYPE_CHECKING
 import psycopg
 import pytest
 from botocore.exceptions import BotoCoreError, ClientError
+from opentelemetry import trace
+from opentelemetry.sdk.trace import TracerProvider
+from opentelemetry.sdk.trace.export import SimpleSpanProcessor
+from opentelemetry.sdk.trace.export.in_memory_span_exporter import (
+    InMemorySpanExporter,
+)
 from psycopg import sql
 from psycopg.conninfo import make_conninfo
 from pydantic import ValidationError
 
 from docintel.config import Settings
+from docintel.storage.migrations import MIGRATIONS_FOLDER, apply_migrations
 from docintel.storage.objects import make_s3_client
 
 if TYPE_CHECKING:
@@ -66,6 +73,14 @@ def database_url(server_url: str) -> Iterator[str]:
 
 
 @pytest.fixture
+def connection(database_url: str) -> Iterator[psycopg.Connection]:
+    """A connection to a database that has every table."""
+    apply_migrations(database_url, MIGRATIONS_FOLDER)
+    with psycopg.connect(database_url, autocommit=True) as connection:
+        yield connection
+
+
+@pytest.fixture
 def bucket(s3_client: "S3Client") -> Iterator[str]:
     """An empty bucket for one test, emptied and removed afterwards."""
     name = f"test-{uuid.uuid4().hex}"
@@ -76,3 +91,25 @@ def bucket(s3_client: "S3Client") -> Iterator[str]:
     for stored in listing.get("Contents", []):
         s3_client.delete_object(Bucket=name, Key=stored["Key"])
     s3_client.delete_bucket(Bucket=name)
+
+
+@pytest.fixture(scope="session")
+def span_store() -> InMemorySpanExporter:
+    """Keeps the spans of every worker of the session.
+
+    A process can set its tracer provider only once, so every test shares it.
+    """
+    exporter = InMemorySpanExporter()
+    provider = TracerProvider()
+    # Sent as each span ends, in the worker's own thread, so an export that
+    # failed into the worker would show up in the job.
+    provider.add_span_processor(SimpleSpanProcessor(exporter))
+    trace.set_tracer_provider(provider)
+    return exporter
+
+
+@pytest.fixture
+def spans(span_store: InMemorySpanExporter) -> InMemorySpanExporter:
+    """The spans of this test's workers only."""
+    span_store.clear()
+    return span_store

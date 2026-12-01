@@ -2,7 +2,6 @@
 
 import threading
 import time
-from collections.abc import Iterator
 from datetime import timedelta
 from uuid import UUID
 
@@ -23,19 +22,10 @@ from docintel.storage.jobs import (
     mark_succeeded,
     return_job,
 )
-from docintel.storage.migrations import MIGRATIONS_FOLDER, apply_migrations
 
 HOUR = timedelta(hours=1)
 # The code the test runs are made from, and the workers built from it.
 CODE = "c" * 64
-
-
-@pytest.fixture
-def connection(database_url: str) -> Iterator[psycopg.Connection]:
-    """A connection to a database that has every table."""
-    apply_migrations(database_url, MIGRATIONS_FOLDER)
-    with psycopg.connect(database_url, autocommit=True) as connection:
-        yield connection
 
 
 def queue_run(connection: psycopg.Connection, how_many: int) -> UUID:

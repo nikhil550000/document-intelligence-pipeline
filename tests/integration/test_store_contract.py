@@ -2,7 +2,6 @@
 
 import hashlib
 import json
-from collections.abc import Iterator
 from typing import TYPE_CHECKING, Any
 
 import psycopg
@@ -10,19 +9,10 @@ import pytest
 
 from docintel.parsing.pdfium import PARSER_NAME, PARSER_VERSION
 from docintel.pipeline import store_contract
-from docintel.storage.migrations import MIGRATIONS_FOLDER, apply_migrations
 from docintel.storage.objects import get_object
 
 if TYPE_CHECKING:
     from mypy_boto3_s3 import S3Client
-
-
-@pytest.fixture
-def connection(database_url: str) -> Iterator[psycopg.Connection]:
-    """A connection to a database that has every table."""
-    apply_migrations(database_url, MIGRATIONS_FOLDER)
-    with psycopg.connect(database_url, autocommit=True) as connection:
-        yield connection
 
 
 def stored_rows(connection: psycopg.Connection) -> list[tuple[Any, ...]]:

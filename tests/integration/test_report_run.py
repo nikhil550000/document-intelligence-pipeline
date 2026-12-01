@@ -2,7 +2,6 @@
 
 import hashlib
 import json
-from collections.abc import Iterator
 from decimal import Decimal
 from pathlib import Path
 from typing import Any
@@ -28,16 +27,7 @@ from docintel.evaluation.report import compute_report
 from docintel.evaluation.scoring import score_contract
 from docintel.evaluation.stored_gold import answers_of_record, value_as_json
 from docintel.storage.documents import add_document
-from docintel.storage.migrations import MIGRATIONS_FOLDER, apply_migrations
 from docintel.storage.runs import Extraction, add_extraction, add_run, finish_run
-
-
-@pytest.fixture
-def connection(database_url: str) -> Iterator[psycopg.Connection]:
-    """A connection to a database that has every table."""
-    apply_migrations(database_url, MIGRATIONS_FOLDER)
-    with psycopg.connect(database_url, autocommit=True) as connection:
-        yield connection
 
 
 def nothing_labelled() -> dict[str, GoldAnswer]:
