@@ -9,7 +9,7 @@ import psycopg
 from psycopg.rows import TupleRow
 from psycopg.types.json import Jsonb
 
-from docintel.domain.problems import Problem
+from docintel.domain.problems import Problem, errors_in
 from docintel.domain.record import (
     ClauseAnswer,
     ContractRecord,
@@ -32,13 +32,38 @@ class StoredText:
 
 
 @dataclass(frozen=True)
+class ModelOutput:
+    """One answer of the model for a contract, and what the checks found in it."""
+
+    # "first", or "repair" for the answer to the errors of the first.
+    kind: str
+    # The answer itself. Not stored again: it is in the response.
+    content: str
+    request_sha256: str
+    response_sha256: str
+    from_cache: bool
+    input_tokens: int
+    cached_input_tokens: int
+    output_tokens: int
+    cost_usd: Decimal
+    seconds: float
+    record: ContractRecord | None
+    problems: list[Problem]
+
+
+@dataclass(frozen=True)
 class Extraction:
-    """What one contract gave in a run: a record, problems, or a failure."""
+    """What one contract gave in a run: a record, problems, or a failure.
+
+    The hashes are those of the output whose record is kept. The tokens, the cost
+    and the seconds are those of every output together.
+    """
 
     document_id: UUID
     status: str
     record: ContractRecord | None
-    problems: list[Problem]
+    # None for a failure.
+    outputs: list[ModelOutput]
     failure_reason: str | None
     model: str
     prompt_version: str
@@ -177,10 +202,7 @@ def add_cached_response(
 def add_extraction(
     connection: psycopg.Connection[TupleRow], run_id: UUID, extraction: Extraction
 ) -> int:
-    """Writes the extraction with its field values and problems, all at once."""
-    record_json = None
-    if extraction.record is not None:
-        record_json = Jsonb(extraction.record.model_dump(mode="json"))
+    """Writes the extraction with its field values and outputs, all at once."""
     with connection.transaction():
         row = connection.execute(
             "INSERT INTO extractions (run_id, document_id, status, record,"
@@ -193,7 +215,7 @@ def add_extraction(
                 run_id,
                 extraction.document_id,
                 extraction.status,
-                record_json,
+                record_as_json(extraction.record),
                 extraction.failure_reason,
                 extraction.model,
                 extraction.prompt_version,
@@ -215,22 +237,58 @@ def add_extraction(
         extraction_id: int = row[0]
         if extraction.record is not None:
             add_field_values(connection, extraction_id, extraction.record)
-        for position, problem in enumerate(extraction.problems):
-            connection.execute(
-                "INSERT INTO validation_issues"
-                " (extraction_id, position, layer, rule, field_name, message,"
-                " severity) VALUES (%s, %s, %s, %s, %s, %s, %s)",
-                (
-                    extraction_id,
-                    position,
-                    problem.layer,
-                    problem.rule,
-                    problem.field,
-                    problem.message,
-                    problem.severity.value,
-                ),
-            )
+        for output in extraction.outputs:
+            add_output(connection, extraction_id, output)
     return extraction_id
+
+
+def record_as_json(record: ContractRecord | None) -> Jsonb | None:
+    """Gives the record in the form a column of JSON takes."""
+    if record is None:
+        return None
+    return Jsonb(record.model_dump(mode="json"))
+
+
+def add_output(
+    connection: psycopg.Connection[TupleRow], extraction_id: int, output: ModelOutput
+) -> None:
+    """Writes one output of the model, and the problems found in it."""
+    connection.execute(
+        "INSERT INTO model_outputs (extraction_id, kind, request_sha256,"
+        " response_sha256, from_cache, input_tokens, cached_input_tokens,"
+        " output_tokens, cost_usd, seconds, record, passed)"
+        " VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)",
+        (
+            extraction_id,
+            output.kind,
+            output.request_sha256,
+            output.response_sha256,
+            output.from_cache,
+            output.input_tokens,
+            output.cached_input_tokens,
+            output.output_tokens,
+            output.cost_usd,
+            output.seconds,
+            record_as_json(output.record),
+            not errors_in(output.problems),
+        ),
+    )
+    for position, problem in enumerate(output.problems):
+        connection.execute(
+            "INSERT INTO validation_issues (extraction_id, output_kind, position,"
+            " layer, rule, field_name, message, severity)"
+            " VALUES (%s, %s, %s, %s, %s, %s, %s, %s)",
+            (
+                extraction_id,
+                output.kind,
+                position,
+                problem.layer,
+                problem.rule,
+                problem.field,
+                problem.message,
+                problem.severity.value,
+            ),
+        )
 
 
 def add_field_values(

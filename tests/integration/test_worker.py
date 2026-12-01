@@ -89,6 +89,14 @@ def test_a_worker_stores_each_record_with_its_values_and_completes_the_run(
         "SELECT count(*), count(*) FILTER (WHERE present) FROM field_values"
     ).fetchone()
     assert values == (82, 2)
+    outputs = connection.execute(
+        "SELECT kind, passed, output.record = extraction.record,"
+        " output.response_sha256 = extraction.response_sha256,"
+        " output.input_tokens, output.output_tokens, output.cost_usd"
+        " FROM model_outputs output"
+        " JOIN extractions extraction ON extraction.id = output.extraction_id"
+    ).fetchall()
+    assert outputs == [("first", True, True, True, 3000, 900, cost)] * 2
     quotes = connection.execute(
         "SELECT evidence FROM field_values WHERE field_name = 'non_compete'"
         " ORDER BY extraction_id"
@@ -266,9 +274,9 @@ def test_a_record_with_an_error_is_kept_for_review_with_every_problem(
     assert row[1] == "needs_review"
     assert row[7] is True
     assert stored_problems(connection) == [
-        ("consistency", "clause_without_quote", "insurance", "error"),
-        ("consistency", "fewer_than_two_parties", "parties", "warning"),
-        ("grounding", "quote_not_found", "non_compete", "error"),
+        ("first", "consistency", "clause_without_quote", "insurance", "error"),
+        ("first", "consistency", "fewer_than_two_parties", "parties", "warning"),
+        ("first", "grounding", "quote_not_found", "non_compete", "error"),
     ]
 
 
@@ -290,7 +298,7 @@ def test_warnings_alone_leave_a_record_valid(
     (row,) = extraction_rows(connection, run_id)
     assert row[1] == "valid"
     assert stored_problems(connection) == [
-        ("consistency", "fewer_than_two_parties", "parties", "warning")
+        ("first", "consistency", "fewer_than_two_parties", "parties", "warning")
     ]
 
 

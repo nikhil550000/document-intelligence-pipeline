@@ -31,6 +31,7 @@ from docintel.storage.documents import add_document, add_parsed_text, has_parsed
 from docintel.storage.objects import get_object, put_object
 from docintel.storage.runs import (
     Extraction,
+    ModelOutput,
     StoredText,
     add_cached_response,
     find_cached_response,
@@ -75,6 +76,18 @@ class RunConfig:
     base_url: str
     model: ModelSettings
     retry: RetrySettings
+
+
+@dataclass(frozen=True)
+class RunHeld:
+    """What a worker keeps for each run it has taken a job of."""
+
+    config: RunConfig
+    client: ModelClient
+    # Each worker holds the ceiling for its own calls only.
+    budget: Budget
+    # Whether the traces carry the contracts' text and the model's answers.
+    trace_contract_text: bool
 
 
 def store_contract(
@@ -171,13 +184,60 @@ def extract_contract(
     connection: psycopg.Connection[TupleRow],
     s3_client: "S3Client",
     bucket: str,
-    config: RunConfig,
+    run: RunHeld,
     stored: StoredText,
-    client: ModelClient,
-    budget: Budget,
-    trace_contract_text: bool,
 ) -> Extraction:
     """Asks the model for one contract's record, and returns what to store.
+
+    Raises:
+        CeilingReachedError: The budget cannot cover the next attempt.
+        ModelCallError: Every attempt at the model failed.
+    """
+    start = time.perf_counter()
+    with tracer.start_as_current_span("read text") as span:
+        pages = tuple(json.loads(get_object(s3_client, bucket, stored.text_sha256)))
+        span.set_attribute("docintel.parser", run.config.parser)
+        span.set_attribute("docintel.text.pages", len(pages))
+        span.set_attribute("docintel.text.characters", sum(map(len, pages)))
+        span.set_attribute("docintel.parse_seconds", stored.parse_seconds)
+
+    request = build_request(run.config.model, run.config.prompt_version, pages)
+    first = ask_and_check(connection, s3_client, bucket, run, "first", request, pages)
+    status = "valid"
+    if errors_in(first.problems):
+        status = "needs_review"
+    return Extraction(
+        document_id=stored.document_id,
+        status=status,
+        record=first.record,
+        outputs=[first],
+        failure_reason=None,
+        model=run.config.model.model,
+        prompt_version=str(run.config.prompt_version),
+        schema_version=SCHEMA_VERSION,
+        request_sha256=first.request_sha256,
+        response_sha256=first.response_sha256,
+        from_cache=first.from_cache,
+        input_tokens=first.input_tokens,
+        cached_input_tokens=first.cached_input_tokens,
+        output_tokens=first.output_tokens,
+        cost_usd=first.cost_usd,
+        parse_seconds=stored.parse_seconds,
+        extract_seconds=first.seconds,
+        total_seconds=stored.parse_seconds + time.perf_counter() - start,
+    )
+
+
+def ask_and_check(
+    connection: psycopg.Connection[TupleRow],
+    s3_client: "S3Client",
+    bucket: str,
+    run: RunHeld,
+    kind: str,
+    request: dict[str, Any],
+    pages: tuple[str, ...],
+) -> ModelOutput:
+    """Gets the model's answer to a request, and checks it.
 
     A response received before for exactly this request is used again, so it
     costs nothing and never touches the budget. A new response is kept at once,
@@ -188,58 +248,40 @@ def extract_contract(
         ModelCallError: Every attempt at the model failed.
     """
     start = time.perf_counter()
-    with tracer.start_as_current_span("read text") as span:
-        pages = tuple(json.loads(get_object(s3_client, bucket, stored.text_sha256)))
-        span.set_attribute("docintel.parser", config.parser)
-        span.set_attribute("docintel.text.pages", len(pages))
-        span.set_attribute("docintel.text.characters", sum(map(len, pages)))
-        span.set_attribute("docintel.parse_seconds", stored.parse_seconds)
-
     with tracer.start_as_current_span("extract") as span:
-        spent_before = budget.spent_usd
-        request = build_request(config.model, config.prompt_version, pages)
+        spent_before = run.budget.spent_usd
         request_key = request_sha256(request)
         response_sha256 = find_cached_response(connection, request_key)
         from_cache = response_sha256 is not None
         if response_sha256 is not None:
             response = get_object(s3_client, bucket, response_sha256)
         else:
-            response = client.complete(request, budget)
+            response = run.client.complete(request, run.budget)
             response_sha256 = put_object(s3_client, bucket, response)
             add_cached_response(connection, request_key, response_sha256)
         completion = read_completion(response)
         # The list price of the answer, also when it came from the cache, so
         # that configurations compare on what their answers cost.
         cost = call_cost(
-            budget.prices,
+            run.budget.prices,
             completion.input_tokens,
             completion.cached_input_tokens,
             completion.output_tokens,
         )
-        describe_extraction(span, config, completion, from_cache, cost)
-        span.set_attribute(
-            "docintel.cost.paid_usd", float(budget.spent_usd - spent_before)
-        )
-        if trace_contract_text:
+        describe_extraction(span, run.config, completion, from_cache, cost)
+        paid = run.budget.spent_usd - spent_before
+        span.set_attribute("docintel.cost.paid_usd", float(paid))
+        if run.trace_contract_text:
             span.set_attribute("input.value", json.dumps(request))
             span.set_attribute("input.mime_type", "application/json")
             span.set_attribute("output.value", completion.content)
             span.set_attribute("output.mime_type", "application/json")
-    extract_seconds = time.perf_counter() - start
+    seconds = time.perf_counter() - start
 
     record, problems = check_output(completion, pages)
-    status = "valid"
-    if errors_in(problems):
-        status = "needs_review"
-    return Extraction(
-        document_id=stored.document_id,
-        status=status,
-        record=record,
-        problems=problems,
-        failure_reason=None,
-        model=config.model.model,
-        prompt_version=str(config.prompt_version),
-        schema_version=SCHEMA_VERSION,
+    return ModelOutput(
+        kind=kind,
+        content=completion.content,
         request_sha256=request_key,
         response_sha256=response_sha256,
         from_cache=from_cache,
@@ -247,9 +289,9 @@ def extract_contract(
         cached_input_tokens=completion.cached_input_tokens,
         output_tokens=completion.output_tokens,
         cost_usd=cost,
-        parse_seconds=stored.parse_seconds,
-        extract_seconds=extract_seconds,
-        total_seconds=stored.parse_seconds + time.perf_counter() - start,
+        seconds=seconds,
+        record=record,
+        problems=problems,
     )
 
 

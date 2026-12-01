@@ -27,7 +27,13 @@ from docintel.evaluation.report import compute_report
 from docintel.evaluation.scoring import score_contract
 from docintel.evaluation.stored_gold import answers_of_record, value_as_json
 from docintel.storage.documents import add_document
-from docintel.storage.runs import Extraction, add_extraction, add_run, finish_run
+from docintel.storage.runs import (
+    Extraction,
+    ModelOutput,
+    add_extraction,
+    add_run,
+    finish_run,
+)
 
 
 def nothing_labelled() -> dict[str, GoldAnswer]:
@@ -45,13 +51,30 @@ def extraction(
         status = "failed"
         response = None
     read = None
+    outputs = []
     if record is not None:
         read = ContractRecord.model_validate_json(json.dumps(record))
+        outputs.append(
+            ModelOutput(
+                kind="first",
+                content=json.dumps(record),
+                request_sha256="a" * 64,
+                response_sha256="b" * 64,
+                from_cache=False,
+                input_tokens=1000,
+                cached_input_tokens=0,
+                output_tokens=100,
+                cost_usd=Decimal("0.001"),
+                seconds=1.0,
+                record=read,
+                problems=[],
+            )
+        )
     return Extraction(
         document_id=document_id,
         status=status,
         record=read,
-        problems=[],
+        outputs=outputs,
         failure_reason=failure,
         model="a-model",
         prompt_version="1",

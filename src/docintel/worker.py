@@ -4,7 +4,6 @@ import logging
 import threading
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
-from dataclasses import dataclass
 from datetime import timedelta
 from typing import TYPE_CHECKING
 from uuid import UUID
@@ -19,7 +18,7 @@ from docintel.extraction.budget import Budget, CeilingReachedError
 from docintel.extraction.client import ModelCallError, ModelClient
 from docintel.extraction.prices import PRICES_PATH, read_prices
 from docintel.parsing.pdfium import PARSER_VERSION
-from docintel.pipeline import RunConfig, extract_contract, longest_job, run_config_from
+from docintel.pipeline import RunHeld, extract_contract, longest_job, run_config_from
 from docintel.storage.jobs import (
     MAX_ATTEMPTS,
     Job,
@@ -53,16 +52,6 @@ LEVELS = {
     "lost": logging.WARNING,
     "failed": logging.ERROR,
 }
-
-
-@dataclass(frozen=True)
-class RunHeld:
-    """What a worker keeps for each run it has taken a job of."""
-
-    config: RunConfig
-    client: ModelClient
-    # Each worker holds the ceiling for its own calls only.
-    budget: Budget
 
 
 def run_worker(
@@ -164,7 +153,8 @@ def work_on(
         config = run_config_from(run.config)
         prices = read_prices(PRICES_PATH, config.model.model)
         client = ModelClient(sdk_for(config.base_url), config.retry)
-        held = RunHeld(config, client, Budget(run.cost_ceiling_usd, prices))
+        budget = Budget(run.cost_ceiling_usd, prices)
+        held = RunHeld(config, client, budget, run.trace_contract_text)
         runs[job.run_id] = held
     # A ceiling raised to carry on a stopped run counts from the next contract.
     held.budget.ceiling_usd = run.cost_ceiling_usd
@@ -177,16 +167,7 @@ def work_on(
         return fail_attempt(connection, job, reason)
     try:
         with heartbeat(heartbeat_connection, job, longest_job(held.config)):
-            extraction = extract_contract(
-                connection,
-                s3_client,
-                bucket,
-                held.config,
-                stored,
-                held.client,
-                held.budget,
-                run.trace_contract_text,
-            )
+            extraction = extract_contract(connection, s3_client, bucket, held, stored)
     except ModelCallError as error:
         return fail_attempt(connection, job, str(error))
     except CeilingReachedError as error:

@@ -2,6 +2,7 @@
 
 import shutil
 from concurrent.futures import ThreadPoolExecutor
+from decimal import Decimal
 from pathlib import Path
 
 import psycopg
@@ -67,6 +68,7 @@ def test_the_first_run_applies_every_file_and_a_second_run_applies_none(
         "0007_runs_trace_text.sql",
         "0008_problem_severity.sql",
         "0009_cached_responses.sql",
+        "0010_model_outputs.sql",
     ]
     assert second_run == []
     assert table_names(database_url) >= FIRST_TABLES
@@ -81,10 +83,13 @@ def apply_files_up_to(database_url: str, last_number: int, folder: Path) -> None
 
 
 def add_old_extraction(
-    connection: psycopg.Connection, request_sha256: str, response_sha256: str
-) -> None:
+    connection: psycopg.Connection,
+    request_sha256: str,
+    response_sha256: str,
+    status: str = "valid",
+) -> int:
     """Writes a run of one contract as it was stored before the answers had a table."""
-    connection.execute(
+    row = connection.execute(
         "WITH run AS ("
         " INSERT INTO runs (config_name, config, git_commit, contract_list,"
         " cost_ceiling_usd) VALUES ('a-config', '{}', %s, 'smoke', 1) RETURNING id),"
@@ -94,10 +99,14 @@ def add_old_extraction(
         " INSERT INTO extractions (run_id, document_id, status, record, model,"
         " prompt_version, schema_version, request_sha256, response_sha256, from_cache,"
         " input_tokens, cached_input_tokens, output_tokens, cost_usd, extract_seconds,"
-        " total_seconds) SELECT run.id, document.id, 'valid', '{}', 'a-model', '1',"
-        " '1', %s, %s, false, 100, 20, 50, 0.01, 2, 2.5 FROM run, document",
-        ("a" * 40, "b" * 64, request_sha256, response_sha256),
-    )
+        " total_seconds) SELECT run.id, document.id, %s, '{}', 'a-model', '1',"
+        " '1', %s, %s, false, 100, 20, 50, 0.01, 2, 2.5 FROM run, document"
+        " RETURNING id",
+        ("a" * 40, "b" * 64, status, request_sha256, response_sha256),
+    ).fetchone()
+    assert row is not None
+    extraction_id: int = row[0]
+    return extraction_id
 
 
 def test_answers_stored_before_their_table_existed_are_found_in_it(
@@ -115,6 +124,38 @@ def test_answers_stored_before_their_table_existed_are_found_in_it(
         assert find_cached_response(connection, "1" * 64) == "c" * 64
         assert find_cached_response(connection, "2" * 64) == "e" * 64
         assert find_cached_response(connection, "3" * 64) is None
+
+
+def test_a_contract_stored_before_repairs_existed_has_its_answer_as_first_output(
+    database_url: str, tmp_path: Path
+) -> None:
+    """Nothing in an older run is lost, and its problems belong to that output."""
+    apply_files_up_to(database_url, 9, tmp_path)
+    with psycopg.connect(database_url, autocommit=True) as connection:
+        valid = add_old_extraction(connection, "1" * 64, "c" * 64)
+        flagged = add_old_extraction(connection, "2" * 64, "d" * 64, "needs_review")
+        connection.execute(
+            "INSERT INTO validation_issues (extraction_id, position, layer, rule,"
+            " message, severity) VALUES (%s, 0, 'grounding', 'a_rule', 'a', 'error')",
+            (flagged,),
+        )
+
+        apply_migrations(database_url, MIGRATIONS_FOLDER)
+
+        outputs = connection.execute(
+            "SELECT extraction_id, kind, request_sha256, response_sha256, from_cache,"
+            " input_tokens, cached_input_tokens, output_tokens, cost_usd, seconds,"
+            " record, passed FROM model_outputs ORDER BY extraction_id"
+        ).fetchall()
+        taken = (False, 100, 20, 50, Decimal("0.01"), 2, {})
+        assert outputs == [
+            (valid, "first", "1" * 64, "c" * 64, *taken, True),
+            (flagged, "first", "2" * 64, "d" * 64, *taken, False),
+        ]
+        problems = connection.execute(
+            "SELECT extraction_id, output_kind, rule FROM validation_issues"
+        ).fetchall()
+        assert problems == [(flagged, "first", "a_rule")]
 
 
 def test_only_the_new_file_is_applied(database_url: str, tmp_path: Path) -> None:

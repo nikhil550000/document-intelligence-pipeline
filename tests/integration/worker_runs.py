@@ -215,10 +215,10 @@ def extraction_rows(connection: psycopg.Connection, run_id: UUID) -> list[Any]:
 
 
 def stored_problems(connection: psycopg.Connection) -> list[Any]:
-    """Each problem stored, in order: layer, rule, field and severity."""
+    """Each problem stored, in order: output, layer, rule, field and severity."""
     return connection.execute(
-        "SELECT layer, rule, field_name, severity FROM validation_issues"
-        " ORDER BY extraction_id, position"
+        "SELECT output_kind, layer, rule, field_name, severity FROM validation_issues"
+        " ORDER BY extraction_id, output_kind, position"
     ).fetchall()
 
 
