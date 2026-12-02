@@ -5,7 +5,7 @@ from dataclasses import dataclass
 
 from docintel.domain.fields import ALL_FIELDS, FieldType
 from docintel.evaluation.metrics import Report, Scores, add_up_by_field, score_report
-from docintel.evaluation.scoring import Counts
+from docintel.evaluation.scoring import CountsByContract
 
 # Fixed before any score was computed, so that it cannot be picked after seeing one.
 RESAMPLING_SEED = 2026
@@ -45,7 +45,7 @@ class IntervalReport:
 
 
 def report_intervals(
-    counts_by_contract: dict[str, dict[str, Counts]], seed: int, draws: int
+    counts_by_contract: CountsByContract, seed: int, draws: int
 ) -> IntervalReport:
     """Finds a 95% interval for every score of one set of answers.
 
@@ -65,8 +65,8 @@ def report_intervals(
 
 
 def difference_intervals(
-    first: dict[str, dict[str, Counts]],
-    second: dict[str, dict[str, Counts]],
+    first: CountsByContract,
+    second: CountsByContract,
     seed: int,
     draws: int,
 ) -> IntervalReport:
@@ -102,7 +102,7 @@ def draw_contracts(contracts: list[str], seed: int, draws: int) -> list[list[str
 
 
 def score_drawn_contracts(
-    counts_by_contract: dict[str, dict[str, Counts]], contracts: list[str]
+    counts_by_contract: CountsByContract, contracts: list[str]
 ) -> Report:
     """Scores one draw. A contract drawn twice counts twice."""
     drawn_counts = []

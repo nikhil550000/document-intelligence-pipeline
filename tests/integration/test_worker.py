@@ -284,28 +284,6 @@ def test_a_record_with_an_error_is_kept_for_review_with_every_problem(
     assert stored_problems(connection) == expected
 
 
-def test_warnings_alone_leave_a_record_valid(
-    connection: psycopg.Connection,
-    database_url: str,
-    s3_client: "S3Client",
-    bucket: str,
-    empty_record: dict[str, Any],
-    pdf_of_pages: Callable[[list[str]], bytes],
-) -> None:
-    """A record that names no party is unusual, and is stored with the warning."""
-    documents = store(connection, s3_client, bucket, pdf_of_pages, ["Alpha"])
-    provider = FakeProvider(lambda request: response(json.dumps(empty_record)))
-    run_id = queue_run(connection, documents, Decimal(1))
-
-    work_until_run_ends(connection, database_url, s3_client, bucket, run_id, provider)
-
-    (row,) = extraction_rows(connection, run_id)
-    assert row[1] == "valid"
-    assert stored_problems(connection) == [
-        ("first", "consistency", "fewer_than_two_parties", "parties", "warning")
-    ]
-
-
 def test_a_run_stopped_by_its_ceiling_goes_on_once_the_ceiling_is_raised(
     connection: psycopg.Connection,
     database_url: str,

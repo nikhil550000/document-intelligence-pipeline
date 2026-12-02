@@ -2,7 +2,7 @@
 
 from datetime import date
 
-from docintel.domain.fields import CLAUSE_FIELD_NAMES, NON_CLAUSE_FIELDS
+from docintel.domain.fields import CLAUSE_FIELD_NAMES, NON_CLAUSE_FIELDS, FieldType
 from docintel.domain.problems import Problem, Severity
 from docintel.domain.record import ClauseAnswer, ContractRecord, PartiesAnswer
 
@@ -56,19 +56,17 @@ def find_values_without_quote(record: ContractRecord) -> list[Problem]:
 
 def find_dates_out_of_range(record: ContractRecord) -> list[Problem]:
     """Finds the dates too early or too late to be a contract's."""
-    answers = {
-        "agreement_date": record.agreement_date.value,
-        "effective_date": record.effective_date.value,
-        "expiration_date": record.expiration_date.value,
-    }
     problems = []
-    for field_name, value in answers.items():
+    for field in NON_CLAUSE_FIELDS:
+        if field.type != FieldType.DATE:
+            continue
+        value = getattr(record, field.name).value
         # Null and perpetual are answers too, and are in no year.
         if not isinstance(value, date):
             continue
         if not FIRST_YEAR <= value.year <= LAST_YEAR:
             message = f"{value} is not between {FIRST_YEAR} and {LAST_YEAR}."
-            problems.append(Problem(LAYER, "date_out_of_range", field_name, message))
+            problems.append(Problem(LAYER, "date_out_of_range", field.name, message))
     return problems
 
 

@@ -25,12 +25,13 @@ from docintel.evaluation.report import (
     OUTPUTS_FILE,
     PROBLEMS_FILE,
     SCORES_FILE,
-    CountsByContract,
+    cost_per_thousand,
     counts_from_file,
     percent,
     score_cells,
     table,
 )
+from docintel.evaluation.scoring import CountsByContract
 
 # An interval drawn from fewer records than this says little about them.
 FEWEST_TO_COMPARE = 10
@@ -148,8 +149,8 @@ def only(counts: CountsByContract, contracts: list[str]) -> CountsByContract:
 
 def compare(first: CountsByContract, final: CountsByContract) -> Comparison:
     """Scores the same contracts on their first answers and on their final ones."""
-    first_report = score_report(add_up_by_field(list(first.values())))
-    final_report = score_report(add_up_by_field(list(final.values())))
+    first_report = score(first)
+    final_report = score(final)
     return Comparison(
         first=first_report,
         final=final_report,
@@ -158,13 +159,18 @@ def compare(first: CountsByContract, final: CountsByContract) -> Comparison:
     )
 
 
+def score(counts: CountsByContract) -> Report:
+    """Scores the contracts together."""
+    return score_report(add_up_by_field(list(counts.values())))
+
+
 def score_group(counts: CountsByContract) -> Group | None:
     """Scores some of the contracts together, or gives None when there are none."""
     if not counts:
         return None
     return Group(
         contracts=len(counts),
-        scores=score_report(add_up_by_field(list(counts.values()))).micro,
+        scores=score(counts).micro,
         intervals=report_intervals(counts, RESAMPLING_SEED, DRAWS).micro,
     )
 
@@ -349,7 +355,7 @@ def repair_lines(report: ValidationReport) -> list[str]:
     lines = ["### What the repairs took", ""]
     if repairs.answers == 0:
         return [*lines, "No repair was answered."]
-    per_thousand = repairs.cost_usd / report.statuses.total() * 1000
+    per_thousand = cost_per_thousand(repairs.cost_usd, report.statuses.total())
     lines += [
         f"- {repairs.answers} repairs answered, {repairs.calls} by a call in this run"
         f" and {repairs.answers - repairs.calls} from the cache.",

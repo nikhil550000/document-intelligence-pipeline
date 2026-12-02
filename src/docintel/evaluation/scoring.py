@@ -28,6 +28,10 @@ class Counts:
     false_negatives: int
 
 
+# For each contract, the counts of each of its fields that is not skipped.
+type CountsByContract = dict[str, dict[str, Counts]]
+
+
 def score_answer(
     field: Field, gold: GoldAnswer, model_answer: ModelAnswer
 ) -> Counts | None:

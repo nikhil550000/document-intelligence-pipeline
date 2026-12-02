@@ -1,4 +1,4 @@
-"""Rows for a run, and for each contract's extraction in it."""
+"""Rows for a run, for each contract's extraction in it, and for the model's answers."""
 
 from dataclasses import dataclass
 from decimal import Decimal

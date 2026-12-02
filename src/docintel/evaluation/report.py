@@ -18,7 +18,7 @@ from docintel.evaluation.intervals import (
     report_intervals,
 )
 from docintel.evaluation.metrics import LOW_SUPPORT_LIMIT, Scores
-from docintel.evaluation.scoring import Counts
+from docintel.evaluation.scoring import Counts, CountsByContract
 
 # The scores of the answers the contracts ended with, and of the model's first ones.
 SCORES_FILE = "scores.parquet"
@@ -35,9 +35,6 @@ type ScoreRow = tuple[str, str, int, int, int, str | None]
 type OutputRow = tuple[str, str, bool, bool, int, int, int, Decimal, float]
 # A contract, first or repair, the layer, the rule, the field and the severity.
 type ProblemRow = tuple[str, str, str, str, str | None, str]
-
-# For each contract, the counts of each of its fields that is not skipped.
-type CountsByContract = dict[str, dict[str, Counts]]
 
 
 @dataclass(frozen=True)
@@ -373,6 +370,13 @@ def percent(value: float | None) -> str:
     return f"{value * 100:.1f}"
 
 
+def cost_per_thousand(cost_usd: Decimal, contracts: int) -> Decimal:
+    """Gives what 1,000 contracts would cost at the run's cost per contract."""
+    if contracts == 0:
+        return Decimal(0)
+    return cost_usd / contracts * 1000
+
+
 def with_interval(value: float | None, interval: Interval | None) -> str:
     """Writes a score and its 95% interval, such as 81.2 (78.0 to 84.3)."""
     if interval is None:
@@ -426,9 +430,7 @@ def write_report(
         f"({', '.join(status_counts)}). A contract without a record counts as null"
         " on every field, so what CUAD has in it is missed."
     )
-    per_thousand = Decimal(0)
-    if report.attempted:
-        per_thousand = report.cost_usd / report.attempted * 1000
+    per_thousand = cost_per_thousand(report.cost_usd, report.attempted)
     lines.append(
         f"- Cost at list price: ${report.cost_usd:.4f}, ${per_thousand:.2f} per 1,000"
         f" contracts. Spent in this run: ${report.spent_usd:.4f}; the rest came from"

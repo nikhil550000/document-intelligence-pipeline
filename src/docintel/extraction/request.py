@@ -1,4 +1,4 @@
-"""The request that asks a model for the record of one contract."""
+"""The requests that ask a model for the record of one contract, and its repair."""
 
 import hashlib
 import json

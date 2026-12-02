@@ -312,15 +312,20 @@ def test_a_run_done_again_repairs_from_the_cache_and_pays_nothing(
 
 
 def test_a_record_without_errors_makes_exactly_one_call(
-    run_contract: RunContract, quoting: Callable[[str], str]
+    connection: psycopg.Connection,
+    run_contract: RunContract,
+    quoting: Callable[[str], str],
 ) -> None:
-    """Its warning, that it names no party, is not worth a second call."""
+    """Its warning, that it names no party, is stored and not worth a second call."""
     provider = model(first=says(quoting("Alpha")), repair=says("never asked"))
 
     _, outcomes = run_contract(provider)
 
     assert outcomes == ["valid"]
     assert len(provider.requests) == 1
+    assert stored_problems(connection) == [
+        ("first", "consistency", "fewer_than_two_parties", "parties", "warning")
+    ]
 
 
 def test_the_repair_has_a_span_with_a_call_and_checks_of_its_own_and_no_text(

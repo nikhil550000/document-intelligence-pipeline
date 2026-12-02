@@ -70,7 +70,6 @@ from docintel.storage.objects import make_s3_client
 from docintel.storage.runs import add_run, find_stored_text, resume_run
 from docintel.storage.scores import (
     read_extractions,
-    read_first_records,
     read_gold_values,
     read_outputs,
     read_problems,
@@ -493,7 +492,6 @@ def report_run(
 
     fields = {field.name: field for field in ALL_FIELDS}
     extractions = read_extractions(connection, run_id)
-    first_records = read_first_records(connection, run_id)
     gold_values = []
     for extraction in extractions:
         for gold_row in gold_rows(gold_by_file_name[extraction.file_name]):
@@ -512,14 +510,10 @@ def report_run(
                 gold_by_field[field_name] = read_gold_row(
                     fields[field_name], kind, rule, values
                 )
-            extraction_id = extraction.extraction_id
-            records = {
-                "first": first_records.get(extraction_id),
-                "final": extraction.record,
-            }
+            records = {"first": extraction.first_record, "final": extraction.record}
             for output, record in records.items():
                 for score_row in score_rows(gold_by_field, answers_of_record(record)):
-                    score_values.append((extraction_id, output, *score_row))
+                    score_values.append((extraction.extraction_id, output, *score_row))
             reason = None
             if extraction.record is None:
                 reason = extraction.reason

@@ -38,6 +38,9 @@ class ExtractionRow:
     file_name: str
     status: str
     record: dict[str, Any] | None
+    # The record of the model's first answer: None when it did not load, or when
+    # the contract's calls all failed.
+    first_record: dict[str, Any] | None
     # Why there is no record: the failure, or the first problem of the last answer.
     reason: str | None
     model: str
@@ -118,6 +121,8 @@ def read_extractions(
     """Reads every contract of a run, in file name order."""
     rows = connection.execute(
         "SELECT extractions.id, documents.id, documents.file_name, status, record,"
+        " (SELECT model_outputs.record FROM model_outputs"
+        "   WHERE extraction_id = extractions.id AND kind = 'first'),"
         " coalesce(failure_reason, (SELECT message FROM validation_issues"
         "   WHERE extraction_id = extractions.id"
         "   ORDER BY output_kind = 'repair' DESC, position LIMIT 1)),"
@@ -129,22 +134,6 @@ def read_extractions(
         (run_id,),
     ).fetchall()
     return [ExtractionRow(*row) for row in rows]
-
-
-def read_first_records(
-    connection: psycopg.Connection[TupleRow], run_id: UUID
-) -> dict[int, dict[str, Any] | None]:
-    """Reads the record of each extraction's first output, None if it did not load.
-
-    An extraction whose calls all failed has no output, so it is not among them.
-    """
-    rows = connection.execute(
-        "SELECT extraction_id, model_outputs.record FROM model_outputs"
-        " JOIN extractions ON extractions.id = extraction_id"
-        " WHERE run_id = %s AND kind = 'first'",
-        (run_id,),
-    ).fetchall()
-    return {row[0]: row[1] for row in rows}
 
 
 def read_outputs(
