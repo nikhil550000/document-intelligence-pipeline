@@ -335,7 +335,7 @@ def describe_flag(needs_review: Group | None, others: Group | None) -> str:
     too_few = needs_review.contracts < FEWEST_TO_COMPARE
     if too_few or flagged_f1 is None or others_f1 is None:
         return (
-            f"{needs_review.contracts} of the records need review, which is too few to"
+            f"Records that need review: {needs_review.contracts}. That is too few to"
             " tell whether they are worse than the others."
         )
     if flagged_f1.high < others_f1.low:
