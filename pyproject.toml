@@ -17,6 +17,7 @@ dependencies = [
     "pydantic>=2.14.3",
     "pydantic-settings>=2.16.3",
     "pypdfium2>=5.15.2",
+    "rapidfuzz>=3.14.7",
     # Docling's core library caps it below 0.28.
     "typer>=0.27.0",
 ]

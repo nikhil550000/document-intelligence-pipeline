@@ -200,3 +200,62 @@ def test_the_quotes_of_every_field_are_looked_for(
         "insurance",
         "insurance",
     ]
+
+
+MISREAD_PAGES = [
+    "Preamble of the contract.",
+    "The Company shall not engage in the same or similar promotion with any other"
+    " online casinos from June 1, 1999 through June 1, 2000, under this Agreernent.",
+]
+
+
+@pytest.mark.parametrize(
+    "quote",
+    [
+        # OCR read "m" as "rn", and the model wrote the word as it should be.
+        "shall not engage in the same or similar promotion with any other online"
+        " casinos from June 1, 1999 through June 1, 2000, under this Agreement.",
+        # "l" read as "1".
+        "shall not engage in the same or simi1ar promotion with any other online"
+        " casinos from June 1, 1999 through June 1, 2000",
+        # A letter added, as a model can when it reads a picture.
+        "shall not engage in the same or similar promotions with any other online"
+        " casinos from June 1, 1999 through June 1, 2000",
+    ],
+)
+def test_a_quote_with_a_letter_or_two_misread_is_found_and_marked(
+    empty_record: dict[str, Any], quote: str
+) -> None:
+    """Found on its page, with a warning that the report counts, and no error."""
+    page, problems = ground(empty_record, {"text": quote}, MISREAD_PAGES)
+
+    assert page == 2
+    assert [(problem.rule, problem.severity.value) for problem in problems] == [
+        ("quote_misread", "warning")
+    ]
+
+
+@pytest.mark.parametrize(
+    "quote",
+    [
+        # A word changed: five letters in one place.
+        "shall not engage in the same or similar promotion with any other online"
+        " carriers from June 1, 1999 through June 1, 2000",
+        # A figure and a word changed, each a little.
+        "shall not engage in the same or similar promotion with any other online"
+        " casinos from June 3, 1999 thru June 1, 2000",
+        # Two letters dropped, "online" as "line", which can be a word, such as "no".
+        "shall not engage in the same or similar promotion with any other line"
+        " casinos from June 1, 1999 through June 1, 2000",
+        # Short: one letter is one in seven.
+        "Compane",
+    ],
+)
+def test_a_quote_with_a_word_changed_is_not_found(
+    empty_record: dict[str, Any], quote: str
+) -> None:
+    """A changed word is an error, as a quote that is not in the contract at all."""
+    page, problems = ground(empty_record, {"text": quote}, MISREAD_PAGES)
+
+    assert page is None
+    assert [problem.rule for problem in problems] == ["quote_not_found"]
