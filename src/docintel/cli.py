@@ -1,5 +1,6 @@
 """The `docintel` command-line entry point."""
 
+import hashlib
 import logging
 import signal
 import subprocess
@@ -58,7 +59,9 @@ from docintel.evaluation.validation_report import (
 )
 from docintel.extraction.client import make_sdk
 from docintel.extraction.prices import PRICES_PATH, read_price_list, read_prices
+from docintel.parsing import pdfium
 from docintel.parsing.parsers import parser_version
+from docintel.parsing.scanned_copy import SETTINGS, make_scanned_copy
 from docintel.pipeline import (
     PACKAGE_FOLDER,
     hash_of_code,
@@ -88,6 +91,9 @@ from docintel.telemetry import (
 from docintel.worker import run_worker
 
 DATA_FOLDER = Path("data")
+SCANNED_FOLDER = DATA_FOLDER / "scanned"
+# A list name with this ending stands for the scanned copies of the list's contracts.
+SCANNED = "-scanned"
 CONFIG_FOLDER = Path("configs")
 REPORTS_FOLDER = Path("reports")
 
@@ -98,6 +104,36 @@ database_app = typer.Typer(help="Manage the database.")
 app.add_typer(database_app, name="db")
 phoenix_app = typer.Typer(help="Manage Phoenix, where the traces go.")
 app.add_typer(phoenix_app, name="phoenix")
+
+
+def scanned_file_name(file_name: str) -> str:
+    """Names the scanned-looking copy of a contract's PDF."""
+    return f"{Path(file_name).stem} scanned.pdf"
+
+
+def contract_pdfs(contracts: str) -> dict[str, Path]:
+    """Finds the PDF of each contract of a list, by its CUAD answer row.
+
+    For `dev-scanned` and the like, the PDFs are the copies `data scan` made.
+
+    Raises:
+        typer.Exit: A copy has not been made.
+    """
+    if not contracts.endswith(SCANNED):
+        return find_contract_pdfs(PDF_FOLDER, read_list(CONFIG_FOLDER, contracts))
+    original_list = contracts.removesuffix(SCANNED)
+    originals = find_contract_pdfs(PDF_FOLDER, read_list(CONFIG_FOLDER, original_list))
+    copies = {}
+    for row_name, path in originals.items():
+        copy_path = SCANNED_FOLDER / scanned_file_name(path.name)
+        if not copy_path.exists():
+            typer.echo(
+                f"{copy_path} is not made. Run: docintel data scan"
+                f" --contracts {original_list}"
+            )
+            raise typer.Exit(code=1)
+        copies[row_name] = copy_path
+    return copies
 
 
 def echo_left_out() -> None:
@@ -203,18 +239,18 @@ def answer_counts() -> None:
 def store(
     parser: str = typer.Option("pdfium", help="The parser that reads the text."),
     contracts: str | None = typer.Option(
-        None, help="Only the contracts of this list: smoke, dev or test."
+        None, help="Only the contracts of this list: smoke, dev, dev-scanned..."
     ),
 ) -> None:
     """Store each contract's PDF and its text, read page by page, with their rows."""
     settings = Settings()
+    # Every row must find its PDF before anything is stored.
     if contracts is None:
         row_names = list(load_cuad_answers(MASTER_CLAUSES_PATH))
+        pdfs_by_row = find_contract_pdfs(PDF_FOLDER, row_names)
     else:
-        row_names = read_list(CONFIG_FOLDER, contracts)
-    # Every row must find its PDF before anything is stored.
-    pdfs_by_row = find_contract_pdfs(PDF_FOLDER, row_names)
-    typer.echo(f"All {len(row_names)} answer rows found their PDF.")
+        pdfs_by_row = contract_pdfs(contracts)
+    typer.echo(f"All {len(pdfs_by_row)} answer rows found their PDF.")
     echo_left_out()
     version = installed_parser_version(parser)
 
@@ -266,6 +302,56 @@ def store(
             f" {parse_seconds / stored:.1f} per contract,"
             f" {parse_seconds / pages:.2f} per page."
         )
+
+
+@data_app.command("scan")
+def scan(
+    contracts: str = typer.Option(help="The list whose contracts are copied."),
+) -> None:
+    """Make a scanned-looking copy of each contract of a list, and store it."""
+    settings = Settings()
+    pdfs_by_row = contract_pdfs(contracts)
+    SCANNED_FOLDER.mkdir(parents=True, exist_ok=True)
+    s3_client = make_s3_client(settings)
+    stored_before = 0
+    pages = 0
+    pages_with_text = 0
+    database_url = settings.database_url.get_secret_value()
+    with psycopg.connect(database_url, autocommit=True) as connection:
+        for pdf_path in pdfs_by_row.values():
+            original = find_stored_text(
+                connection, pdf_path.name, pdfium.PARSER_NAME, pdfium.PARSER_VERSION
+            )
+            if original is None:
+                typer.echo(f"{pdf_path.name} is not stored. Run: docintel data store")
+                raise typer.Exit(code=1)
+            pdf = pdf_path.read_bytes()
+            copy = make_scanned_copy(pdf, hashlib.sha256(pdf).hexdigest())
+            copy_path = SCANNED_FOLDER / scanned_file_name(pdf_path.name)
+            copy_path.write_bytes(copy)
+            parsed = store_contract(
+                connection,
+                s3_client,
+                settings.s3_bucket,
+                copy_path.name,
+                copy,
+                pdfium.PARSER_NAME,
+                original.document_id,
+            )
+            if parsed is None:
+                stored_before += 1
+                continue
+            pages += len(parsed.pages)
+            for text in parsed.pages:
+                if text.strip():
+                    pages_with_text += 1
+
+    typer.echo(f"Copies of the {contracts} contracts in {SCANNED_FOLDER}: {SETTINGS}.")
+    typer.echo(
+        f"Stored {len(pdfs_by_row) - stored_before} copies, {pages:,} pages. PDFium"
+        f" reads text on {pages_with_text} of them. {stored_before} were stored"
+        f" before. Their list is {contracts}{SCANNED}."
+    )
 
 
 def installed_parser_version(parser: str) -> str:
@@ -347,7 +433,9 @@ def committed_code() -> str:
 @app.command("run")
 def run(
     config_path: Path,
-    contracts: str = typer.Option(help="The list to run on: smoke, dev or test."),
+    contracts: str = typer.Option(
+        help="The list to run on: smoke, dev, test, or dev-scanned for dev's copies."
+    ),
     ceiling_usd: str = typer.Option(help="The most the run may spend, in dollars."),
     trace_contract_text: bool = typer.Option(
         False, help="Send each contract's text and the model's answer with its trace."
@@ -361,8 +449,7 @@ def run(
     ceiling = Decimal(ceiling_usd)
     # Read here too, so that a model with no price fails before anything is queued.
     prices = read_prices(PRICES_PATH, config.model.model)
-    row_names = read_list(CONFIG_FOLDER, contracts)
-    pdfs_by_row = find_contract_pdfs(PDF_FOLDER, row_names)
+    pdfs_by_row = contract_pdfs(contracts)
     version = installed_parser_version(config.parser)
 
     database_url = settings.database_url.get_secret_value()

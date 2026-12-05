@@ -119,9 +119,14 @@ def read_run(connection: psycopg.Connection[TupleRow], run_id: UUID) -> RunRow |
 def read_extractions(
     connection: psycopg.Connection[TupleRow], run_id: UUID
 ) -> list[ExtractionRow]:
-    """Reads every contract of a run, in file name order."""
+    """Reads every contract of a run, in file name order.
+
+    A scanned-looking copy is named as the document it was drawn from, whose CUAD
+    answers it has.
+    """
     rows = connection.execute(
-        "SELECT extractions.id, documents.id, documents.file_name, status, record,"
+        "SELECT extractions.id, documents.id,"
+        " coalesce(originals.file_name, documents.file_name), status, record,"
         " (SELECT model_outputs.record FROM model_outputs"
         "   WHERE extraction_id = extractions.id AND kind = 'first'),"
         " coalesce(failure_reason, (SELECT message FROM validation_issues"
@@ -131,7 +136,9 @@ def read_extractions(
         " cached_input_tokens, output_tokens, cost_usd, extract_seconds,"
         " total_seconds"
         " FROM extractions JOIN documents ON documents.id = extractions.document_id"
-        " WHERE run_id = %s ORDER BY documents.file_name",
+        " LEFT JOIN documents AS originals ON originals.id = documents.made_from"
+        " WHERE run_id = %s"
+        " ORDER BY coalesce(originals.file_name, documents.file_name)",
         (run_id,),
     ).fetchall()
     return [ExtractionRow(*row) for row in rows]

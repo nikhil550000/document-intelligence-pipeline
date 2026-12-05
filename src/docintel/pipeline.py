@@ -9,6 +9,7 @@ from datetime import timedelta
 from decimal import Decimal
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
+from uuid import UUID
 
 import psycopg
 from opentelemetry import trace
@@ -105,8 +106,11 @@ def store_contract(
     file_name: str,
     pdf: bytes,
     parser: str,
+    made_from: UUID | None = None,
 ) -> ParsedText | None:
     """Stores a PDF and the text the named parser reads from it, with a row for each.
+
+    `made_from` is the document a scanned-looking copy was drawn from.
 
     Returns:
         The text read, or None when this version of the parser had read the PDF
@@ -121,7 +125,7 @@ def store_contract(
     parsed = parse_pdf(parser, pdf)
     text_sha256 = put_object(s3_client, bucket, json.dumps(parsed.pages).encode())
     with connection.transaction():
-        document_id = add_document(connection, sha256, file_name, len(pdf))
+        document_id = add_document(connection, sha256, file_name, len(pdf), made_from)
         add_parsed_text(
             connection,
             document_id,

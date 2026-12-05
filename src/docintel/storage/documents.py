@@ -28,12 +28,16 @@ def add_document(
     sha256: str,
     file_name: str,
     byte_size: int,
+    made_from: UUID | None = None,
 ) -> UUID:
-    """Writes a row for the PDF unless it has one, and returns the row's id."""
+    """Writes a row for the PDF unless it has one, and returns the row's id.
+
+    `made_from` is the document a scanned-looking copy was drawn from.
+    """
     connection.execute(
-        "INSERT INTO documents (sha256, file_name, byte_size) VALUES (%s, %s, %s)"
-        " ON CONFLICT (sha256) DO NOTHING",
-        (sha256, file_name, byte_size),
+        "INSERT INTO documents (sha256, file_name, byte_size, made_from)"
+        " VALUES (%s, %s, %s, %s) ON CONFLICT (sha256) DO NOTHING",
+        (sha256, file_name, byte_size, made_from),
     )
     row = connection.execute(
         "SELECT id FROM documents WHERE sha256 = %s", (sha256,)

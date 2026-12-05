@@ -54,6 +54,14 @@ uv run docintel data store --parser docling --contracts dev
 
 Docling, PyTorch and their models are a large install, so they are not part of the worker image: the text is read once on your machine and stored, and a run whose configuration names `parser = "docling"` reads it from there. On a CPU, Docling takes about two seconds a page; the first run also downloads its models.
 
+CUAD's PDFs all carry their text, but many real contracts arrive as scans. To make a scanned-looking copy of each contract of a list:
+
+```
+uv run docintel data scan --contracts dev
+```
+
+Each page is drawn as a greyscale picture at 150 dpi, turned by up to 1.5 degrees, with grain and a little blur, and the copy keeps no text. The random choices come from a fixed seed and the PDF's hash, so the same copies come out every time. The copies are written to `data/scanned/` and stored as documents of their own, each naming the PDF it was made from, whose CUAD answers it has. The list `dev-scanned` then stands for these copies, in `data store` and in `run`.
+
 ### Start Phoenix, for the traces
 
 ```
