@@ -16,7 +16,8 @@ dependencies = [
     "pydantic>=2.14.3",
     "pydantic-settings>=2.16.3",
     "pypdfium2>=5.15.2",
-    "typer>=0.29.1",
+    # Docling's core library caps it below 0.28.
+    "typer>=0.27.0",
 ]
 
 [project.scripts]
@@ -37,6 +38,24 @@ dev = [
     "pytest>=9.2.0",
     "ruff>=0.17.5",
 ]
+# Not in the worker image: only `docintel data store --parser docling` needs it.
+# The slim package with the PDF parts only; the full one adds readers for office
+# files, e-mail and web pages. Torch is named so that it comes from the index below.
+docling = [
+    "docling-slim[convert-core,feat-ocr-rapidocr-onnx,format-pdf,models-local]>=2.156.0",
+    "torch>=2.2.2",
+    "torchvision>=0.17.2",
+]
+
+# Torch without CUDA: Docling runs on the CPU here, and the CUDA build is far larger.
+[tool.uv.sources]
+torch = { index = "pytorch-cpu" }
+torchvision = { index = "pytorch-cpu" }
+
+[[tool.uv.index]]
+name = "pytorch-cpu"
+url = "https://download.pytorch.org/whl/cpu"
+explicit = true
 
 [tool.ruff]
 line-length = 88
@@ -54,14 +73,15 @@ files = ["src"]
 # Lets mypy know that settings are read from the environment, not passed in.
 plugins = ["pydantic.mypy"]
 
-# pypdfium2 ships without type information.
+# pypdfium2 ships without type information. Docling is not installed in CI.
 [[tool.mypy.overrides]]
-module = ["pypdfium2", "pypdfium2.*"]
+module = ["pypdfium2", "pypdfium2.*", "docling", "docling.*"]
 ignore_missing_imports = true
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
-addopts = "-m 'not restart'"
+addopts = "-m 'not restart and not docling'"
 markers = [
     "restart: replaces the service containers; run on its own with pytest -m restart",
+    "docling: needs the docling group; run with uv sync --group docling, pytest -m docling",
 ]

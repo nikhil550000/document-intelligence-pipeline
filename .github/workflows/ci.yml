@@ -25,6 +25,21 @@ jobs:
       - run: uv run mypy
       - run: uv run pytest
 
+  # Docling and its models are a large install that only these tests need.
+  docling:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+
+      - uses: astral-sh/setup-uv@v6
+
+      - run: uv sync --locked --group docling
+      - run: uv run pytest -m docling
+
   # Tests that need the real dataset or the services run here, and nowhere skip.
   checks-with-data-and-services:
     runs-on: ubuntu-latest
