@@ -1,4 +1,4 @@
-"""Split the contracts into the dev, test and smoke lists."""
+"""Split the contracts into the dev, test, smoke and e1 lists."""
 
 import random
 from dataclasses import dataclass
@@ -11,16 +11,19 @@ from docintel.evaluation.cuad import CuadAnswer
 SPLIT_SEED = 2026
 DEV_SIZE = 100
 SMOKE_SIZE = 5
+# Part of dev, for comparisons too slow to run on all of it, such as OCR.
+E1_SIZE = 50
 MIN_POSITIVES_IN_DEV = 3
 
 
 @dataclass(frozen=True)
 class Splits:
-    """The three lists of contract file names, each sorted."""
+    """The lists of contract file names, each sorted."""
 
     dev: list[str]
     test: list[str]
     smoke: list[str]
+    e1: list[str]
 
 
 def find_positive_contracts(
@@ -44,6 +47,7 @@ def split_contracts(
     seed: int,
     dev_size: int,
     smoke_size: int,
+    e1_size: int,
     min_positives_in_dev: int,
     left_out: set[str],
 ) -> Splits:
@@ -55,6 +59,7 @@ def split_contracts(
         seed: Seed for the shuffle.
         dev_size: How many contracts `dev` has before any is left out.
         smoke_size: How many contracts `smoke` has, taken from `dev`.
+        e1_size: How many contracts `e1` has, taken from `dev`; it holds `smoke`.
         min_positives_in_dev: The positives each field gets in `dev`, where the
             contracts have enough of them.
         left_out: Contracts that go in no list. They are taken out once `dev` is
@@ -92,16 +97,25 @@ def split_contracts(
         if contract not in left_out:
             kept_dev.append(contract)
 
-    # A seeded random sample of dev, not only the contracts added for rare fields.
-    smoke: list[str] = []
-    for contract in shuffled:
-        if len(smoke) >= smoke_size:
-            break
-        if contract in kept_dev:
-            smoke.append(contract)
-
+    smoke = first_of_dev(shuffled, kept_dev, smoke_size)
+    e1 = first_of_dev(shuffled, kept_dev, e1_size)
     test = sorted(set(contracts).difference(dev).difference(left_out))
-    return Splits(dev=sorted(kept_dev), test=test, smoke=sorted(smoke))
+    return Splits(dev=sorted(kept_dev), test=test, smoke=smoke, e1=e1)
+
+
+def first_of_dev(shuffled: list[str], dev: list[str], size: int) -> list[str]:
+    """The first contracts of dev in the shuffled order, sorted.
+
+    A seeded random sample of dev, not only the contracts added for rare fields.
+    Two sizes taken this way nest: the smaller list is part of the larger.
+    """
+    chosen: list[str] = []
+    for contract in shuffled:
+        if len(chosen) >= size:
+            break
+        if contract in dev:
+            chosen.append(contract)
+    return sorted(chosen)
 
 
 def count_positives(
@@ -115,9 +129,14 @@ def count_positives(
 
 
 def write_lists(splits: Splits, folder: Path) -> None:
-    """Writes dev.txt, test.txt and smoke.txt, one contract file name per line."""
+    """Writes one file per list, such as dev.txt, one contract file name per line."""
     folder.mkdir(exist_ok=True)
-    lists = {"dev": splits.dev, "test": splits.test, "smoke": splits.smoke}
+    lists = {
+        "dev": splits.dev,
+        "test": splits.test,
+        "smoke": splits.smoke,
+        "e1": splits.e1,
+    }
     for list_name, file_names in lists.items():
         text = "\n".join(file_names) + "\n"
         # The file is committed, so line endings must not depend on the machine.

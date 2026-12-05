@@ -45,7 +45,7 @@ def test_data_split_writes_the_lists_and_prints_the_counts(
     result = runner.invoke(cli.app, ["data", "split"])
 
     assert result.exit_code == 0
-    assert "Wrote 100 dev, 20 test and 5 smoke contracts" in result.output
+    assert "Wrote 100 dev, 20 test, 5 smoke and 50 e1 contracts" in result.output
     assert "non_compete" in result.output
     # Every other clause field has no positives, so the command must name them.
     assert "Under 3 in dev:" in result.output

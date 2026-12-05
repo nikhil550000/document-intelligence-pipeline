@@ -94,7 +94,7 @@ This builds the image and starts two workers. A worker takes the oldest waiting 
 uv run docintel run configs/pdfium-deepseek-flash.toml --contracts smoke --ceiling-usd 0.50
 ```
 
-This queues one job for each contract of a list (`smoke`, `dev` or `test`, from `configs/`), then prints each contract as the workers finish it. A worker sends the contract to the model the configuration names, checks the answer, and stores it. A contract whose calls all fail is stored as failed, with the reason, and the run goes on. Before every paid attempt a worker holds back the most that attempt could cost. It stops the run before any call the rest of the ceiling cannot cover. Each worker counts the ceiling against its own calls, so with two workers a run can spend up to twice its ceiling. A stopped run goes on, without repeating any finished contract, once its ceiling is raised:
+This queues one job for each contract of a list (`smoke`, `dev`, `test` or `e1`, from `configs/`; `e1` is 50 contracts of `dev`, chosen by the same seed as `smoke`, which it holds), then prints each contract as the workers finish it. A worker sends the contract to the model the configuration names, checks the answer, and stores it. A contract whose calls all fail is stored as failed, with the reason, and the run goes on. Before every paid attempt a worker holds back the most that attempt could cost. It stops the run before any call the rest of the ceiling cannot cover. Each worker counts the ceiling against its own calls, so with two workers a run can spend up to twice its ceiling. A stopped run goes on, without repeating any finished contract, once its ceiling is raised:
 
 ```
 uv run docintel resume <run id> --ceiling-usd 1.00

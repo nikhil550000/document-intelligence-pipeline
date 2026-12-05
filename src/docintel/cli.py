@@ -39,6 +39,7 @@ from docintel.evaluation.report import (
 )
 from docintel.evaluation.splits import (
     DEV_SIZE,
+    E1_SIZE,
     MIN_POSITIVES_IN_DEV,
     SMOKE_SIZE,
     SPLIT_SEED,
@@ -156,7 +157,7 @@ def download() -> None:
 
 @data_app.command("split")
 def split() -> None:
-    """Write the dev, test and smoke lists to configs/ and show the positive counts."""
+    """Write the dev, test, smoke and e1 lists to configs/ and show positive counts."""
     answers = load_cuad_answers(MASTER_CLAUSES_PATH)
     positives_by_field = find_positive_contracts(answers)
     splits = split_contracts(
@@ -165,13 +166,15 @@ def split() -> None:
         SPLIT_SEED,
         DEV_SIZE,
         SMOKE_SIZE,
+        E1_SIZE,
         MIN_POSITIVES_IN_DEV,
         set(LEFT_OUT),
     )
     write_lists(splits, CONFIG_FOLDER)
     typer.echo(
-        f"Wrote {len(splits.dev)} dev, {len(splits.test)} test and "
-        f"{len(splits.smoke)} smoke contracts to {CONFIG_FOLDER}."
+        f"Wrote {len(splits.dev)} dev, {len(splits.test)} test, "
+        f"{len(splits.smoke)} smoke and {len(splits.e1)} e1 contracts to"
+        f" {CONFIG_FOLDER}."
     )
     echo_left_out()
 

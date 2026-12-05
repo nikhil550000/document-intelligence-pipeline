@@ -9,6 +9,7 @@ from docintel.evaluation.contracts import LEFT_OUT
 from docintel.evaluation.cuad import MASTER_CLAUSES_PATH, CuadAnswer, load_cuad_answers
 from docintel.evaluation.splits import (
     DEV_SIZE,
+    E1_SIZE,
     MIN_POSITIVES_IN_DEV,
     SMOKE_SIZE,
     SPLIT_SEED,
@@ -31,7 +32,7 @@ POSITIVES_BY_FIELD = {
 
 
 def make_splits(seed: int = 2026, left_out: set[str] | None = None) -> Splits:
-    """Splits the made-up table into 10 dev, 20 test and 3 smoke contracts."""
+    """Splits the made-up table into 10 dev, 20 test, 3 smoke and 6 e1 contracts."""
     if left_out is None:
         left_out = set()
     return split_contracts(
@@ -40,19 +41,22 @@ def make_splits(seed: int = 2026, left_out: set[str] | None = None) -> Splits:
         seed=seed,
         dev_size=10,
         smoke_size=3,
+        e1_size=6,
         min_positives_in_dev=3,
         left_out=left_out,
     )
 
 
 def test_sizes_are_right() -> None:
-    """Dev and test hold every contract between them, and smoke is part of dev."""
+    """Dev and test hold every contract; smoke is part of e1, and e1 of dev."""
     splits = make_splits()
 
     assert len(splits.dev) == 10
     assert len(splits.test) == 20
     assert len(splits.smoke) == 3
-    assert set(splits.smoke) <= set(splits.dev)
+    assert len(splits.e1) == 6
+    assert set(splits.smoke) <= set(splits.e1)
+    assert set(splits.e1) <= set(splits.dev)
 
 
 def test_no_contract_is_in_both_lists() -> None:
@@ -137,7 +141,10 @@ def test_count_positives_counts_only_the_given_contracts() -> None:
 def test_lists_are_written_one_name_per_line(tmp_path: Path) -> None:
     """Names with spaces and commas are kept whole, and line endings are always LF."""
     splits = Splits(
-        dev=["Name, With Comma.pdf", "b.pdf"], test=["c.pdf"], smoke=["b.pdf"]
+        dev=["Name, With Comma.pdf", "b.pdf"],
+        test=["c.pdf"],
+        smoke=["b.pdf"],
+        e1=["b.pdf"],
     )
     folder = tmp_path / "configs"
 
@@ -151,7 +158,10 @@ def test_lists_are_written_one_name_per_line(tmp_path: Path) -> None:
 def test_a_list_is_read_back_as_it_was_written(tmp_path: Path) -> None:
     """Names with spaces and commas come back whole and in their order."""
     splits = Splits(
-        dev=["Name, With Comma.pdf", "b.pdf"], test=["c.pdf"], smoke=["b.pdf"]
+        dev=["Name, With Comma.pdf", "b.pdf"],
+        test=["c.pdf"],
+        smoke=["b.pdf"],
+        e1=["b.pdf"],
     )
     write_lists(splits, tmp_path)
 
@@ -182,6 +192,7 @@ def test_splitting_the_real_file_again_gives_the_committed_lists() -> None:
         SPLIT_SEED,
         DEV_SIZE,
         SMOKE_SIZE,
+        E1_SIZE,
         MIN_POSITIVES_IN_DEV,
         set(LEFT_OUT),
     )
@@ -189,6 +200,7 @@ def test_splitting_the_real_file_again_gives_the_committed_lists() -> None:
     assert splits.dev == read_list(Path("configs"), "dev")
     assert splits.test == read_list(Path("configs"), "test")
     assert splits.smoke == read_list(Path("configs"), "smoke")
+    assert splits.e1 == read_list(Path("configs"), "e1")
     assert len(splits.dev) == 96
     # Every clause field keeps its minimum in dev with the four rows left out.
     dev_counts = count_positives(positives_by_field, splits.dev)
