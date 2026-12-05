@@ -6,6 +6,10 @@ from typing import Any
 
 from docintel.extraction.prices import MILLION, Prices
 
+# The model counted about 600 tokens for a page drawn at 100 dpi and 1,000 at 150.
+# No picture sent is larger than those, so twice that is a safe bound.
+PICTURE_TOKEN_BOUND = 2_000
+
 
 class CeilingReachedError(Exception):
     """The next attempt might cost more than the run has left, so it was not made."""
@@ -15,10 +19,16 @@ def cost_bound(prices: Prices, request: dict[str, Any]) -> Decimal:
     """Gives a cost the attempt cannot exceed, before it is sent.
 
     The input is counted as one token for every byte of the request: a token is
-    never shorter than a byte, so the real count is lower. The output is the
-    longest answer the request allows.
+    never shorter than a byte, so the real count is lower. A picture's bytes say
+    nothing of its tokens, so it counts as a fixed number instead. The output is
+    the longest answer the request allows.
     """
     input_bound = len(json.dumps(request).encode())
+    for message in request["messages"]:
+        if isinstance(message["content"], list):
+            for part in message["content"]:
+                input_bound -= len(part["image_url"]["url"])
+                input_bound += PICTURE_TOKEN_BOUND
     output_bound: int = request["max_tokens"]
     return (input_bound * prices.input + output_bound * prices.output) / MILLION
 

@@ -124,16 +124,21 @@ def mark_succeeded(connection: psycopg.Connection[TupleRow], job: Job) -> None:
 
 
 def mark_failed(
-    connection: psycopg.Connection[TupleRow], job: Job, reason: str
+    connection: psycopg.Connection[TupleRow],
+    job: Job,
+    reason: str,
+    try_again: bool = True,
 ) -> None:
     """Ends the attempt without an answer: queues the job again, or fails it.
+
+    `try_again` is False for a failure that another attempt would only repeat.
 
     Raises:
         JobLostError: The job was given up as abandoned while this attempt ran.
     """
     with connection.transaction():
         hold(connection, job)
-        end_attempt(connection, job, reason)
+        end_attempt(connection, job, reason, try_again)
 
 
 def return_job(connection: psycopg.Connection[TupleRow], job: Job, reason: str) -> None:
@@ -189,14 +194,17 @@ def hold(connection: psycopg.Connection[TupleRow], job: Job) -> None:
 
 
 def end_attempt(
-    connection: psycopg.Connection[TupleRow], job: Job, reason: str
+    connection: psycopg.Connection[TupleRow],
+    job: Job,
+    reason: str,
+    try_again: bool = True,
 ) -> None:
     """Queues the job again after its wait, or fails it after its last attempt.
 
     A failed job's contract is stored as failed, with the reason, so that the
     run's report still counts it.
     """
-    if job.attempt < MAX_ATTEMPTS:
+    if try_again and job.attempt < MAX_ATTEMPTS:
         wait = WAITS_BETWEEN_ATTEMPTS[job.attempt - 1]
         connection.execute(
             "UPDATE jobs SET state = 'queued', available_at = now() + %s,"

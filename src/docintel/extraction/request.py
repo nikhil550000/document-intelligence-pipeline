@@ -36,7 +36,26 @@ def read_prompt(version: int) -> str:
 def build_request(
     settings: ModelSettings, prompt_version: int, pages: tuple[str, ...]
 ) -> dict[str, Any]:
-    """Builds the request body for one contract, read page by page.
+    """Builds the request body for one contract, read page by page."""
+    return request_for(settings, prompt_version, "\n\n".join(pages))
+
+
+def build_picture_request(
+    settings: ModelSettings, prompt_version: int, pictures: list[str]
+) -> dict[str, Any]:
+    """Builds the request body for one contract sent as a picture of each page."""
+    parts = []
+    for picture in pictures:
+        parts.append({"type": "image_url", "image_url": {"url": picture}})
+    return request_for(settings, prompt_version, parts)
+
+
+def request_for(
+    settings: ModelSettings,
+    prompt_version: int,
+    contract: str | list[dict[str, Any]],
+) -> dict[str, Any]:
+    """Builds the request body for one contract, given as text or as pictures.
 
     The instructions come first and the contract last, so that the part every
     request shares is one prefix, which the provider can reuse.
@@ -45,7 +64,7 @@ def build_request(
         "model": settings.model,
         "messages": [
             {"role": "system", "content": read_prompt(prompt_version)},
-            {"role": "user", "content": "\n\n".join(pages)},
+            {"role": "user", "content": contract},
         ],
         # The provider holds the output to this schema while it is written.
         "response_format": {

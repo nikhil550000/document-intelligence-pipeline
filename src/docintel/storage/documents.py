@@ -63,3 +63,15 @@ def add_parsed_text(
         " VALUES (%s, %s, %s, %s, %s)",
         (document_id, parser, parser_version, text_sha256, parse_seconds),
     )
+
+
+def read_document(
+    connection: psycopg.Connection[TupleRow], document_id: UUID
+) -> tuple[str, UUID | None]:
+    """Returns the hash of a document's PDF, and the document it was drawn from."""
+    row = connection.execute(
+        "SELECT sha256, made_from FROM documents WHERE id = %s", (document_id,)
+    ).fetchone()
+    # A job's document cannot be removed while the job exists.
+    assert row is not None
+    return row[0], row[1]

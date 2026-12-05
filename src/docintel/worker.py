@@ -16,8 +16,17 @@ from psycopg.rows import TupleRow
 
 from docintel.extraction.budget import Budget, CeilingReachedError
 from docintel.extraction.client import ModelCallError, ModelClient
+from docintel.extraction.page_pictures import TooManyPagesError
 from docintel.extraction.prices import PRICES_PATH, read_prices
-from docintel.pipeline import RunHeld, extract_contract, longest_job, run_config_from
+from docintel.pipeline import (
+    DIRECT,
+    RunHeld,
+    extract_contract,
+    longest_job,
+    run_config_from,
+    text_parser,
+)
+from docintel.storage.documents import read_document
 from docintel.storage.jobs import (
     MAX_ATTEMPTS,
     Job,
@@ -158,17 +167,26 @@ def work_on(
     # A ceiling raised to carry on a stopped run counts from the next contract.
     held.budget.ceiling_usd = run.cost_ceiling_usd
 
-    stored = read_stored_text(
-        connection, job.document_id, held.config.parser, run.parser_version
-    )
+    text_document = job.document_id
+    if held.config.parser == DIRECT:
+        # A scanned copy holds no text; its quotes are in the PDF it was drawn from.
+        _, made_from = read_document(connection, job.document_id)
+        if made_from is not None:
+            text_document = made_from
+    parser = text_parser(held.config.parser)
+    stored = read_stored_text(connection, text_document, parser, run.parser_version)
     if stored is None:
-        reason = f"no text read by {held.config.parser} {run.parser_version}"
+        reason = f"no text read by {parser} {run.parser_version}"
         return fail_attempt(connection, job, reason)
     try:
         with heartbeat(heartbeat_connection, job, longest_job(held.config)):
-            extraction = extract_contract(connection, s3_client, bucket, held, stored)
+            extraction = extract_contract(
+                connection, s3_client, bucket, held, job.document_id, stored
+            )
     except ModelCallError as error:
         return fail_attempt(connection, job, str(error))
+    except TooManyPagesError as error:
+        return fail_attempt(connection, job, str(error), try_again=False)
     except CeilingReachedError as error:
         reason = f"the ceiling was reached: {error}"
         with connection.transaction():
@@ -184,12 +202,18 @@ def work_on(
 
 
 def fail_attempt(
-    connection: psycopg.Connection[TupleRow], job: Job, reason: str
+    connection: psycopg.Connection[TupleRow],
+    job: Job,
+    reason: str,
+    try_again: bool = True,
 ) -> str:
-    """Ends the attempt without an answer, and says whether the job will run again."""
+    """Ends the attempt without an answer, and says whether the job will run again.
+
+    `try_again` is False for a failure that another attempt would only repeat.
+    """
     trace.get_current_span().set_status(Status(StatusCode.ERROR, reason))
-    mark_failed(connection, job, reason)
-    if job.attempt == MAX_ATTEMPTS:
+    mark_failed(connection, job, reason, try_again)
+    if not try_again or job.attempt == MAX_ATTEMPTS:
         return "failed"
     return "queued_again"
 

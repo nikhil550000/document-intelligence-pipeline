@@ -69,6 +69,7 @@ from docintel.pipeline import (
     hash_of_code,
     read_run_config,
     store_contract,
+    text_parser,
 )
 from docintel.storage.jobs import add_jobs, read_ended_jobs
 from docintel.storage.migrations import MIGRATIONS_FOLDER, apply_migrations
@@ -442,7 +443,7 @@ def committed_code() -> str:
 def run(
     config_path: Path,
     contracts: str = typer.Option(
-        help="The list to run on: smoke, dev, test, or dev-scanned for dev's copies."
+        help="The list to run on, such as smoke, dev, e1, or e1-scanned for its copies."
     ),
     ceiling_usd: str = typer.Option(help="The most the run may spend, in dollars."),
     trace_contract_text: bool = typer.Option(
@@ -458,17 +459,18 @@ def run(
     # Read here too, so that a model with no price fails before anything is queued.
     prices = read_prices(PRICES_PATH, config.model.model)
     pdfs_by_row = contract_pdfs(contracts)
-    version = installed_parser_version(config.parser)
+    parser = text_parser(config.parser)
+    version = installed_parser_version(parser)
 
     database_url = settings.database_url.get_secret_value()
     with psycopg.connect(database_url, autocommit=True) as connection:
         document_ids = []
         for pdf_path in pdfs_by_row.values():
-            stored = find_stored_text(connection, pdf_path.name, config.parser, version)
+            stored = find_stored_text(connection, pdf_path.name, parser, version)
             if stored is None:
                 typer.echo(
                     f"{pdf_path.name} has no text from {version}. Run: docintel"
-                    f" data store --parser {config.parser} --contracts {contracts}"
+                    f" data store --parser {parser} --contracts {contracts}"
                 )
                 raise typer.Exit(code=1)
             document_ids.append(stored.document_id)

@@ -26,16 +26,24 @@ from docintel.extraction.client import (
     RetrySettings,
     read_completion,
 )
+from docintel.extraction.page_pictures import draw_pages
 from docintel.extraction.prices import call_cost
 from docintel.extraction.request import (
     ModelSettings,
+    build_picture_request,
     build_repair_request,
     build_request,
     request_sha256,
 )
+from docintel.parsing import pdfium
 from docintel.parsing.parsed_text import ParsedText
 from docintel.parsing.parsers import PARSER_NAMES, parse_pdf, parser_version
-from docintel.storage.documents import add_document, add_parsed_text, has_parsed_text
+from docintel.storage.documents import (
+    add_document,
+    add_parsed_text,
+    has_parsed_text,
+    read_document,
+)
 from docintel.storage.objects import get_object, put_object
 from docintel.storage.runs import (
     Extraction,
@@ -55,6 +63,9 @@ if TYPE_CHECKING:
 tracer = trace.get_tracer(__name__)
 
 PACKAGE_FOLDER = Path(__file__).parent
+
+# Named as a run's parser: no parser, the model reads a picture of each page.
+DIRECT = "direct"
 
 
 def hash_of_code(folder: Path) -> str:
@@ -154,7 +165,7 @@ def run_config_from(config: dict[str, Any]) -> RunConfig:
     Raises:
         ValueError: The configuration names a parser that is not built.
     """
-    if config["parser"] not in PARSER_NAMES:
+    if config["parser"] not in PARSER_NAMES and config["parser"] != DIRECT:
         raise ValueError(f"no parser is named {config['parser']}")
     model = config["model"]
     retries = config["retries"]
@@ -173,6 +184,17 @@ def run_config_from(config: dict[str, Any]) -> RunConfig:
             first_wait_seconds=retries["first_wait_seconds"],
         ),
     )
+
+
+def text_parser(parser: str) -> str:
+    """The parser whose text a run's quotes are checked against.
+
+    A run that sends pictures checks them against PDFium's text, the words the
+    PDF itself holds, since the model read no text it could be checked against.
+    """
+    if parser == DIRECT:
+        return pdfium.PARSER_NAME
+    return parser
 
 
 def longest_job(config: RunConfig) -> timedelta:
@@ -197,15 +219,19 @@ def extract_contract(
     s3_client: "S3Client",
     bucket: str,
     run: RunHeld,
+    document_id: UUID,
     stored: StoredText,
 ) -> Extraction:
     """Asks the model for one contract's record, and returns what to store.
 
     A record with an error is sent back once, with its errors, to be repaired.
+    `stored` is the text its quotes are checked against, and also the text sent
+    to the model, unless the run sends pictures.
 
     Raises:
         CeilingReachedError: The budget cannot cover the next attempt.
         ModelCallError: Every attempt at the first answer failed.
+        TooManyPagesError: The run sends pictures, and the pages do not fit.
     """
     start = time.perf_counter()
     with tracer.start_as_current_span("read text") as span:
@@ -215,7 +241,19 @@ def extract_contract(
         span.set_attribute("docintel.text.characters", sum(map(len, pages)))
         span.set_attribute("docintel.parse_seconds", stored.parse_seconds)
 
-    request = build_request(run.config.model, run.config.prompt_version, pages)
+    parse_seconds = stored.parse_seconds
+    if run.config.parser == DIRECT:
+        with tracer.start_as_current_span("draw pages") as span:
+            pdf_sha256, _ = read_document(connection, document_id)
+            pictures = draw_pages(get_object(s3_client, bucket, pdf_sha256))
+            span.set_attribute("docintel.pictures", len(pictures))
+        request = build_picture_request(
+            run.config.model, run.config.prompt_version, pictures
+        )
+        # Nothing is read before the run; drawing the pages is in the time below.
+        parse_seconds = 0.0
+    else:
+        request = build_request(run.config.model, run.config.prompt_version, pages)
     first = ask_and_check(connection, s3_client, bucket, run, "first", request, pages)
     outputs = [first]
     if errors_in(first.problems):
@@ -242,7 +280,7 @@ def extract_contract(
     if kept.record is None:
         kept = first
     return Extraction(
-        document_id=stored.document_id,
+        document_id=document_id,
         status=status_of(outputs),
         record=kept.record,
         outputs=outputs,
@@ -257,9 +295,9 @@ def extract_contract(
         cached_input_tokens=sum(output.cached_input_tokens for output in outputs),
         output_tokens=sum(output.output_tokens for output in outputs),
         cost_usd=sum((output.cost_usd for output in outputs), Decimal(0)),
-        parse_seconds=stored.parse_seconds,
+        parse_seconds=parse_seconds,
         extract_seconds=sum(output.seconds for output in outputs),
-        total_seconds=stored.parse_seconds + time.perf_counter() - start,
+        total_seconds=parse_seconds + time.perf_counter() - start,
     )
 
 
