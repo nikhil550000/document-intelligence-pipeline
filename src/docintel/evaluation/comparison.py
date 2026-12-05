@@ -1,0 +1,229 @@
+"""Compares runs on the same contracts, and names the best for its cost."""
+
+import csv
+from dataclasses import dataclass
+from decimal import Decimal
+from pathlib import Path
+
+from docintel.domain.fields import FieldType
+from docintel.evaluation.intervals import (
+    DRAWS,
+    RESAMPLING_SEED,
+    Interval,
+    IntervalReport,
+    difference_intervals,
+    report_intervals,
+)
+from docintel.evaluation.report import (
+    SCORES_FILE,
+    SqlReport,
+    compute_report,
+    cost_per_thousand,
+    counts_from_file,
+    percent,
+    table,
+    with_interval,
+)
+from docintel.evaluation.scoring import CountsByContract
+
+
+@dataclass(frozen=True)
+class RunResult:
+    """One run's scores, intervals and costs, read from its exported files."""
+
+    name: str
+    report: SqlReport
+    intervals: IntervalReport
+    counts_by_contract: CountsByContract
+
+
+@dataclass(frozen=True)
+class Verdict:
+    """The two runs with the best micro F1, and which of them wins."""
+
+    best: RunResult
+    next_best: RunResult
+    # The best's micro F1 minus the next's, and its 95% interval.
+    difference: float
+    interval: Interval | None
+    clearly_better: bool
+    winner: RunResult
+
+
+def read_run_result(folder: Path) -> RunResult:
+    """Reads a reported run from its folder of result files."""
+    counts_by_contract = counts_from_file(folder / SCORES_FILE)
+    return RunResult(
+        name=folder.name,
+        report=compute_report(folder),
+        intervals=report_intervals(counts_by_contract, RESAMPLING_SEED, DRAWS),
+        counts_by_contract=counts_by_contract,
+    )
+
+
+def micro_f1(result: RunResult) -> float:
+    """The run's micro F1, as 0 when it has nothing to divide by."""
+    f1 = result.report.micro.scores.f1
+    if f1 is None:
+        return 0.0
+    return f1
+
+
+def cost_per_contract(result: RunResult) -> Decimal:
+    """What one contract cost at list price, cached answers included."""
+    return result.report.cost_usd / result.report.attempted
+
+
+def straight_through_rate(result: RunResult) -> float:
+    """The share of contracts that ended valid or repaired, needing no reviewer."""
+    statuses = result.report.statuses
+    passed = statuses.get("valid", 0) + statuses.get("repaired", 0)
+    return passed / result.report.attempted
+
+
+def decide(results: list[RunResult]) -> Verdict:
+    """Compares the best micro F1 with the next, on the same drawn contracts.
+
+    When the 95% interval of the difference holds zero, the two are not clearly
+    different, and the cheaper one wins.
+
+    Raises:
+        ValueError: Fewer than two runs, or runs on different contracts.
+    """
+    if len(results) < 2:
+        raise ValueError("a comparison needs two runs or more")
+    for result in results:
+        if sorted(result.counts_by_contract) != sorted(results[0].counts_by_contract):
+            raise ValueError(
+                f"{result.name} and {results[0].name} are not on the same contracts"
+            )
+    ranked = sorted(results, key=micro_f1, reverse=True)
+    best = ranked[0]
+    next_best = ranked[1]
+    intervals = difference_intervals(
+        best.counts_by_contract, next_best.counts_by_contract, RESAMPLING_SEED, DRAWS
+    )
+    interval = intervals.micro.f1
+    clearly_better = interval is not None and (interval.low > 0 or interval.high < 0)
+    winner = best
+    if not clearly_better and cost_per_contract(next_best) < cost_per_contract(best):
+        winner = next_best
+    return Verdict(
+        best=best,
+        next_best=next_best,
+        difference=micro_f1(best) - micro_f1(next_best),
+        interval=interval,
+        clearly_better=clearly_better,
+        winner=winner,
+    )
+
+
+def write_comparison(
+    folder: Path, title: str, results: list[RunResult], verdict: Verdict
+) -> None:
+    """Writes the comparison as Markdown and as CSV into the folder."""
+    folder.mkdir(parents=True, exist_ok=True)
+    header = ["Run", "Contracts", "Micro F1", "Macro F1"]
+    for field_type in FieldType:
+        header.append(f"F1 {field_type.value}")
+    header += [
+        "Cost per 1,000",
+        "Seconds, median",
+        "Seconds, 95th",
+        "Straight-through",
+    ]
+    rows = []
+    csv_rows = []
+    for result in results:
+        report = result.report
+        intervals = result.intervals
+        cells = [
+            f"`{result.name}`",
+            str(report.attempted),
+            with_interval(report.micro.scores.f1, intervals.micro.f1),
+            with_interval(report.macro.f1, intervals.macro.f1),
+        ]
+        type_f1s = []
+        for line in report.by_field_type:
+            type_interval = intervals.by_field_type[FieldType(line.name)].f1
+            cells.append(with_interval(line.scores.f1, type_interval))
+            type_f1s.append(line.scores.f1)
+        per_thousand = cost_per_thousand(report.cost_usd, report.attempted)
+        straight_through = straight_through_rate(result)
+        cells += [
+            f"${per_thousand:.2f}",
+            f"{report.seconds_median:.1f}",
+            f"{report.seconds_95th:.1f}",
+            f"{percent(straight_through)}%",
+        ]
+        rows.append(cells)
+        csv_rows.append(
+            [
+                result.name,
+                report.attempted,
+                report.micro.scores.f1,
+                report.macro.f1,
+                *type_f1s,
+                per_thousand,
+                report.seconds_median,
+                report.seconds_95th,
+                straight_through,
+            ]
+        )
+
+    lines = [f"# {title}", ""]
+    lines += table(header, rows)
+    lines += [
+        "",
+        "F1 in percent, with its 95% interval from the contracts drawn again."
+        " Cost at list price, for every answer, cached or not. Seconds per"
+        " contract, from the start of parsing to the stored record; a parser's"
+        " time is the time it took when its text was stored.",
+        "",
+        "## Winner",
+        "",
+    ]
+    lines += verdict_lines(verdict)
+    (folder / "comparison.md").write_text("\n".join(lines) + "\n", encoding="utf-8")
+
+    csv_header = ["run", "contracts", "micro_f1", "macro_f1"]
+    for field_type in FieldType:
+        csv_header.append(f"f1_{field_type.value}")
+    csv_header += [
+        "cost_per_thousand_usd",
+        "seconds_median",
+        "seconds_95th",
+        "straight_through_rate",
+    ]
+    with (folder / "comparison.csv").open("w", encoding="utf-8", newline="") as file:
+        writer = csv.writer(file, lineterminator="\n")
+        writer.writerow(csv_header)
+        writer.writerows(csv_rows)
+
+
+def verdict_lines(verdict: Verdict) -> list[str]:
+    """Says which run wins, and why, in words."""
+    interval_text = "no interval"
+    if verdict.interval is not None:
+        interval_text = (
+            f"95% interval {percent(verdict.interval.low)}"
+            f" to {percent(verdict.interval.high)}"
+        )
+    lines = [
+        f"The best micro F1 is `{verdict.best.name}`'s, ahead of"
+        f" `{verdict.next_best.name}` by {percent(verdict.difference)} points"
+        f" ({interval_text}, on the same drawn contracts).",
+        "",
+    ]
+    if verdict.clearly_better:
+        lines.append(
+            f"The interval does not hold zero, so **`{verdict.winner.name}` wins**"
+            " on F1."
+        )
+    else:
+        lines.append(
+            "The interval holds zero, so the two are not clearly different, and the"
+            f" cheaper one wins: **`{verdict.winner.name}`**, at"
+            f" ${cost_per_contract(verdict.winner) * 1000:.2f} per 1,000 contracts."
+        )
+    return lines

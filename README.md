@@ -128,6 +128,14 @@ Every report has a section on validation, which measures what the checks and the
 - the scores of the records that need review next to the others'. If they are not clearly worse, the flag sends reviewers to the wrong records, and the report says so;
 - what the repairs took: calls, tokens, cost and time.
 
+### Compare runs
+
+```
+uv run docintel compare <run id> <run id> ... --name <name>
+```
+
+This puts reported runs on the same contracts side by side, from their exported files only: micro and macro F1 with their 95% intervals, F1 per field type, cost per 1,000 contracts at list price, seconds per contract (median and 95th percentile) and the straight-through rate. It then names a winner. The run with the best micro F1 is compared with the next on the same 1,000 draws of contracts, which gives a 95% interval for the difference between them. If the interval does not hold zero, the better one wins; if it does, the two are not clearly different, and the cheaper one wins. The table is written as Markdown and CSV into `reports/<name>/`. Runs on different contracts are refused.
+
 ### Run the checks
 
 ```

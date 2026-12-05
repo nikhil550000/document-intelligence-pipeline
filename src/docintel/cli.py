@@ -19,6 +19,7 @@ from opentelemetry import trace
 
 from docintel.config import Settings
 from docintel.domain.fields import ALL_FIELDS, NON_CLAUSE_FIELDS
+from docintel.evaluation.comparison import decide, read_run_result, write_comparison
 from docintel.evaluation.contracts import LEFT_OUT, PDF_FOLDER, find_contract_pdfs
 from docintel.evaluation.cuad import MASTER_CLAUSES_PATH, load_cuad_answers
 from docintel.evaluation.cuad_gold import (
@@ -699,4 +700,28 @@ def report(run_id: str) -> None:
             typer.echo(f"No report: {error}.")
             raise typer.Exit(code=1) from error
     typer.echo((folder / "report.md").read_text(encoding="utf-8"))
+    typer.echo(f"Written to {folder}.")
+
+
+@app.command("compare")
+def compare(
+    run_ids: list[str],
+    name: str = typer.Option(help="The comparison's name, and its folder in reports/."),
+) -> None:
+    """Compare reported runs on the same contracts, and name the best for its cost."""
+    results = []
+    for run_id in run_ids:
+        folders = list(REPORTS_FOLDER.glob(f"*-{run_id}"))
+        if len(folders) != 1:
+            typer.echo(f"Run {run_id} has no report. Run: docintel report {run_id}")
+            raise typer.Exit(code=1)
+        results.append(read_run_result(folders[0]))
+    try:
+        verdict = decide(results)
+    except ValueError as error:
+        typer.echo(f"No comparison: {error}.")
+        raise typer.Exit(code=1) from error
+    folder = REPORTS_FOLDER / name
+    write_comparison(folder, name, results, verdict)
+    typer.echo((folder / "comparison.md").read_text(encoding="utf-8"))
     typer.echo(f"Written to {folder}.")
