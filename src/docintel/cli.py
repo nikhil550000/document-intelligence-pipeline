@@ -288,8 +288,12 @@ def store(
                     empty_page_numbers.append(str(page_number))
             if empty_page_numbers:
                 pages_without_text += len(empty_page_numbers)
+                # Worded so that a single page number is not read as a count.
+                page_word = "pages"
+                if len(empty_page_numbers) == 1:
+                    page_word = "page"
                 typer.echo(
-                    f"  {pdf_path.name}, pages without text: "
+                    f"  {pdf_path.name}: no text on {page_word} "
                     f"{', '.join(empty_page_numbers)}"
                 )
 
