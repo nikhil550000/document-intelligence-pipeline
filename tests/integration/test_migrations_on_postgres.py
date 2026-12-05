@@ -7,6 +7,7 @@ from pathlib import Path
 
 import psycopg
 import pytest
+from psycopg.types.json import Jsonb
 
 from docintel.storage.migrations import (
     MIGRATIONS_FOLDER,
@@ -168,9 +169,9 @@ def test_a_run_queued_before_parsers_had_versions_on_runs_gets_its_parsers(
     with psycopg.connect(database_url, autocommit=True) as connection:
         extraction_id = add_old_extraction(connection, "1" * 64, "c" * 64)
         connection.execute(
-            "UPDATE runs SET config = '{\"parser\": \"pdfium\"}'"
+            "UPDATE runs SET config = %s"
             " WHERE id = (SELECT run_id FROM extractions WHERE id = %s)",
-            (extraction_id,),
+            (Jsonb({"parser": "pdfium"}), extraction_id),
         )
         connection.execute(
             "INSERT INTO parsed_texts (document_id, parser, parser_version,"
