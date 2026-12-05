@@ -17,7 +17,6 @@ from psycopg.rows import TupleRow
 from docintel.extraction.budget import Budget, CeilingReachedError
 from docintel.extraction.client import ModelCallError, ModelClient
 from docintel.extraction.prices import PRICES_PATH, read_prices
-from docintel.parsing.pdfium import PARSER_VERSION
 from docintel.pipeline import RunHeld, extract_contract, longest_job, run_config_from
 from docintel.storage.jobs import (
     MAX_ATTEMPTS,
@@ -160,10 +159,10 @@ def work_on(
     held.budget.ceiling_usd = run.cost_ceiling_usd
 
     stored = read_stored_text(
-        connection, job.document_id, held.config.parser, PARSER_VERSION
+        connection, job.document_id, held.config.parser, run.parser_version
     )
     if stored is None:
-        reason = f"no text read by {held.config.parser} {PARSER_VERSION}"
+        reason = f"no text read by {held.config.parser} {run.parser_version}"
         return fail_attempt(connection, job, reason)
     try:
         with heartbeat(heartbeat_connection, job, longest_job(held.config)):

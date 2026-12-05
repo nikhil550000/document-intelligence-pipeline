@@ -31,9 +31,9 @@ CODE = "c" * 64
 def queue_run(connection: psycopg.Connection, how_many: int) -> UUID:
     """Writes a run and that many documents, queues a job for each, returns the run."""
     run = connection.execute(
-        "INSERT INTO runs (config_name, config, git_commit, code_sha256,"
-        " contract_list, cost_ceiling_usd)"
-        " VALUES ('a-config', %s, %s, %s, 'smoke', 1) RETURNING id",
+        "INSERT INTO runs (config_name, config, parser_version, git_commit,"
+        " code_sha256, contract_list, cost_ceiling_usd)"
+        " VALUES ('a-config', %s, 'pdfium 1', %s, %s, 'smoke', 1) RETURNING id",
         (Jsonb({"model": {"name": "a-model"}, "prompt_version": 1}), "b" * 40, CODE),
     ).fetchone()
     assert run is not None

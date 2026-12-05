@@ -45,6 +45,15 @@ uv run docintel data store
 
 This reads each contract's PDF page by page with [PDFium](https://pdfium.googlesource.com/pdfium/) and keeps the PDF and its text in the object store, each under the SHA-256 of its content, with a row for each in Postgres. It lists the pages that give no text: blank pages, and pages that are only a picture, since PDFium reads the text in the PDF and does no OCR. Running it again stores nothing new.
 
+To read the contracts of a list with [Docling](https://github.com/docling-project/docling) as well, which finds the layout of each page and reads by OCR the parts of a page that have no text:
+
+```
+uv sync --group docling
+uv run docintel data store --parser docling --contracts dev
+```
+
+Docling, PyTorch and their models are a large install, so they are not part of the worker image: the text is read once on your machine and stored, and a run whose configuration names `parser = "docling"` reads it from there. On a CPU, Docling takes about two seconds a page; the first run also downloads its models.
+
 ### Start Phoenix, for the traces
 
 ```
@@ -124,4 +133,11 @@ The tests that need the database and the object store are skipped when the servi
 
 ```
 uv run pytest -m restart
+```
+
+Docling's own tests need the `docling` group:
+
+```
+uv sync --group docling
+uv run pytest -m docling
 ```

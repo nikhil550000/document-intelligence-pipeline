@@ -25,8 +25,9 @@ def insert_run(connection: psycopg.Connection) -> UUID:
     """Writes a run row and returns its id."""
     row = connection.execute(
         "INSERT INTO runs"
-        " (config_name, config, git_commit, contract_list, cost_ceiling_usd)"
-        " VALUES ('a-config', '{}', %s, 'smoke', 1) RETURNING id",
+        " (config_name, config, parser_version, git_commit, contract_list,"
+        " cost_ceiling_usd) VALUES ('a-config', '{}', 'pdfium 1', %s, 'smoke', 1)"
+        " RETURNING id",
         (GIT_COMMIT,),
     ).fetchone()
     assert row is not None

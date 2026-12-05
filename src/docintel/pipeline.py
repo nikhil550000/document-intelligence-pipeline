@@ -33,7 +33,7 @@ from docintel.extraction.request import (
     request_sha256,
 )
 from docintel.parsing.parsed_text import ParsedText
-from docintel.parsing.pdfium import PARSER_NAME, PARSER_VERSION, parse_pdf
+from docintel.parsing.parsers import PARSER_NAMES, parse_pdf, parser_version
 from docintel.storage.documents import add_document, add_parsed_text, has_parsed_text
 from docintel.storage.objects import get_object, put_object
 from docintel.storage.runs import (
@@ -104,20 +104,21 @@ def store_contract(
     bucket: str,
     file_name: str,
     pdf: bytes,
+    parser: str,
 ) -> ParsedText | None:
-    """Stores a PDF and the text PDFium reads from it, with a row for each.
+    """Stores a PDF and the text the named parser reads from it, with a row for each.
 
     Returns:
         The text read, or None when this version of the parser had read the PDF
         before, in which case nothing is written.
     """
     sha256 = hashlib.sha256(pdf).hexdigest()
-    if has_parsed_text(connection, sha256, PARSER_NAME, PARSER_VERSION):
+    if has_parsed_text(connection, sha256, parser, parser_version(parser)):
         return None
 
     # The files go first, so that no row ever names a file that is not stored.
     put_object(s3_client, bucket, pdf)
-    parsed = parse_pdf(pdf)
+    parsed = parse_pdf(parser, pdf)
     text_sha256 = put_object(s3_client, bucket, json.dumps(parsed.pages).encode())
     with connection.transaction():
         document_id = add_document(connection, sha256, file_name, len(pdf))
@@ -149,8 +150,8 @@ def run_config_from(config: dict[str, Any]) -> RunConfig:
     Raises:
         ValueError: The configuration names a parser that is not built.
     """
-    if config["parser"] != PARSER_NAME:
-        raise ValueError(f"the only parser so far is {PARSER_NAME}: {config['parser']}")
+    if config["parser"] not in PARSER_NAMES:
+        raise ValueError(f"no parser is named {config['parser']}")
     model = config["model"]
     retries = config["retries"]
     return RunConfig(

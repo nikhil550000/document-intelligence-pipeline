@@ -100,7 +100,9 @@ def store(
     document_ids = []
     for word in words:
         file_name = f"{word}.pdf"
-        store_contract(connection, s3_client, bucket, file_name, make_pdf([word]))
+        store_contract(
+            connection, s3_client, bucket, file_name, make_pdf([word]), PARSER_NAME
+        )
         stored = find_stored_text(connection, file_name, PARSER_NAME, PARSER_VERSION)
         assert stored is not None
         document_ids.append(stored.document_id)
@@ -113,12 +115,14 @@ def queue_run(
     ceiling: Decimal,
     config: dict[str, Any] = FAST_CONFIG,
     trace_contract_text: bool = False,
+    parser_version: str = PARSER_VERSION,
 ) -> UUID:
     """Writes a run, of the fast configuration unless told, with a job per document."""
     run_id = add_run(
         connection,
         "pdfium-deepseek-flash",
         config,
+        parser_version,
         "0" * 40,
         CODE,
         "smoke",

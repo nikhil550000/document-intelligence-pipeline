@@ -41,7 +41,7 @@ def test_a_contract_is_stored_with_its_text_and_a_row_for_each(
 ) -> None:
     """The PDF and its pages are kept under their hashes, and the rows name both."""
     parsed = store_contract(
-        connection, s3_client, bucket, "contract.pdf", three_page_pdf
+        connection, s3_client, bucket, "contract.pdf", three_page_pdf, PARSER_NAME
     )
 
     assert parsed is not None
@@ -62,12 +62,14 @@ def test_storing_the_same_contract_again_writes_nothing(
     three_page_pdf: bytes,
 ) -> None:
     """A second run finds the text already read and leaves everything as it was."""
-    store_contract(connection, s3_client, bucket, "contract.pdf", three_page_pdf)
+    store_contract(
+        connection, s3_client, bucket, "contract.pdf", three_page_pdf, PARSER_NAME
+    )
     rows_before = stored_rows(connection)
     keys_before = stored_keys(s3_client, bucket)
 
     again = store_contract(
-        connection, s3_client, bucket, "contract.pdf", three_page_pdf
+        connection, s3_client, bucket, "contract.pdf", three_page_pdf, PARSER_NAME
     )
 
     assert again is None
@@ -88,7 +90,9 @@ def test_a_document_stored_before_keeps_its_row_and_gets_its_text(
         (hashlib.sha256(three_page_pdf).hexdigest(), len(three_page_pdf)),
     )
 
-    store_contract(connection, s3_client, bucket, "contract.pdf", three_page_pdf)
+    store_contract(
+        connection, s3_client, bucket, "contract.pdf", three_page_pdf, PARSER_NAME
+    )
 
     rows = stored_rows(connection)
     assert len(rows) == 1

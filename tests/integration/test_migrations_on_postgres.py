@@ -70,6 +70,7 @@ def test_the_first_run_applies_every_file_and_a_second_run_applies_none(
         "0009_cached_responses.sql",
         "0010_model_outputs.sql",
         "0011_scores_of_first_answers.sql",
+        "0012_runs_parser_version.sql",
     ]
     assert second_run == []
     assert table_names(database_url) >= FIRST_TABLES
@@ -157,6 +158,34 @@ def test_a_contract_stored_before_repairs_existed_has_its_answer_as_first_output
             "SELECT extraction_id, output_kind, rule FROM validation_issues"
         ).fetchall()
         assert problems == [(flagged, "first", "a_rule")]
+
+
+def test_a_run_queued_before_parsers_had_versions_on_runs_gets_its_parsers(
+    database_url: str, tmp_path: Path
+) -> None:
+    """The only version of its parser stored; a run with no such text gets none."""
+    apply_files_up_to(database_url, 11, tmp_path)
+    with psycopg.connect(database_url, autocommit=True) as connection:
+        extraction_id = add_old_extraction(connection, "1" * 64, "c" * 64)
+        connection.execute(
+            "UPDATE runs SET config = '{\"parser\": \"pdfium\"}'"
+            " WHERE id = (SELECT run_id FROM extractions WHERE id = %s)",
+            (extraction_id,),
+        )
+        connection.execute(
+            "INSERT INTO parsed_texts (document_id, parser, parser_version,"
+            " text_sha256, parse_seconds) SELECT id, 'pdfium', 'pdfium 1', %s, 1"
+            " FROM documents",
+            ("e" * 64,),
+        )
+        add_old_extraction(connection, "2" * 64, "d" * 64)
+
+        apply_migrations(database_url, MIGRATIONS_FOLDER)
+
+        versions = connection.execute(
+            "SELECT parser_version FROM runs ORDER BY started_at, id"
+        ).fetchall()
+        assert versions == [("pdfium 1",), ("not recorded",)]
 
 
 def test_only_the_new_file_is_applied(database_url: str, tmp_path: Path) -> None:

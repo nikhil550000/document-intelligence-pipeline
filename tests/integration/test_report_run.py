@@ -99,7 +99,15 @@ def new_run(connection: psycopg.Connection) -> UUID:
     """Writes the row of a run that has started."""
     config = {"parser": "pdfium", "prompt_version": 1, "model": {"name": "a-model"}}
     return add_run(
-        connection, "a-config", config, "c" * 40, "d" * 64, "dev", Decimal(1), False
+        connection,
+        "a-config",
+        config,
+        "a parser version",
+        "c" * 40,
+        "d" * 64,
+        "dev",
+        Decimal(1),
+        False,
     )
 
 

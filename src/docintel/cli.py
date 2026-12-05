@@ -8,6 +8,7 @@ import time
 from collections import Counter
 from datetime import UTC
 from decimal import Decimal
+from importlib.metadata import PackageNotFoundError
 from pathlib import Path
 from uuid import UUID
 
@@ -57,7 +58,7 @@ from docintel.evaluation.validation_report import (
 )
 from docintel.extraction.client import make_sdk
 from docintel.extraction.prices import PRICES_PATH, read_price_list, read_prices
-from docintel.parsing.pdfium import PARSER_NAME, PARSER_VERSION
+from docintel.parsing.parsers import parser_version
 from docintel.pipeline import (
     PACKAGE_FOLDER,
     hash_of_code,
@@ -199,20 +200,30 @@ def answer_counts() -> None:
 
 
 @data_app.command("store")
-def store() -> None:
+def store(
+    parser: str = typer.Option("pdfium", help="The parser that reads the text."),
+    contracts: str | None = typer.Option(
+        None, help="Only the contracts of this list: smoke, dev or test."
+    ),
+) -> None:
     """Store each contract's PDF and its text, read page by page, with their rows."""
     settings = Settings()
-    row_names = list(load_cuad_answers(MASTER_CLAUSES_PATH))
+    if contracts is None:
+        row_names = list(load_cuad_answers(MASTER_CLAUSES_PATH))
+    else:
+        row_names = read_list(CONFIG_FOLDER, contracts)
     # Every row must find its PDF before anything is stored.
     pdfs_by_row = find_contract_pdfs(PDF_FOLDER, row_names)
     typer.echo(f"All {len(row_names)} answer rows found their PDF.")
     echo_left_out()
+    version = installed_parser_version(parser)
 
     s3_client = make_s3_client(settings)
     stored = 0
     stored_before = 0
     pages = 0
     pages_without_text = 0
+    parse_seconds = 0.0
     database_url = settings.database_url.get_secret_value()
     with psycopg.connect(database_url, autocommit=True) as connection:
         for row_name, pdf_path in pdfs_by_row.items():
@@ -224,12 +235,14 @@ def store() -> None:
                 settings.s3_bucket,
                 pdf_path.name,
                 pdf_path.read_bytes(),
+                parser,
             )
             if parsed is None:
                 stored_before += 1
                 continue
             stored += 1
             pages += len(parsed.pages)
+            parse_seconds += parsed.seconds
             # A blank page is a correct reading; a page that is only a picture is
             # text this parser cannot see. Both are listed for a person to judge.
             empty_page_numbers = []
@@ -247,6 +260,24 @@ def store() -> None:
         f"Stored {stored} contracts: {pages:,} pages, {pages_without_text} of them "
         f"without text. {stored_before} were stored before."
     )
+    if stored:
+        typer.echo(
+            f"Read by {version} in {parse_seconds:,.0f} seconds:"
+            f" {parse_seconds / stored:.1f} per contract,"
+            f" {parse_seconds / pages:.2f} per page."
+        )
+
+
+def installed_parser_version(parser: str) -> str:
+    """Returns the version of a parser, or ends the command if it cannot be used."""
+    try:
+        return parser_version(parser)
+    except ValueError as error:
+        typer.echo(f"{error}.")
+        raise typer.Exit(code=1) from error
+    except PackageNotFoundError as error:
+        typer.echo(f"{parser} is not installed. Run: uv sync --group {parser}")
+        raise typer.Exit(code=1) from error
 
 
 def phoenix_api_key(settings: Settings) -> str:
@@ -332,16 +363,18 @@ def run(
     prices = read_prices(PRICES_PATH, config.model.model)
     row_names = read_list(CONFIG_FOLDER, contracts)
     pdfs_by_row = find_contract_pdfs(PDF_FOLDER, row_names)
+    version = installed_parser_version(config.parser)
 
     database_url = settings.database_url.get_secret_value()
     with psycopg.connect(database_url, autocommit=True) as connection:
         document_ids = []
         for pdf_path in pdfs_by_row.values():
-            stored = find_stored_text(
-                connection, pdf_path.name, PARSER_NAME, PARSER_VERSION
-            )
+            stored = find_stored_text(connection, pdf_path.name, config.parser, version)
             if stored is None:
-                typer.echo(f"{pdf_path.name} is not stored. Run: docintel data store")
+                typer.echo(
+                    f"{pdf_path.name} has no text from {version}. Run: docintel"
+                    f" data store --parser {config.parser} --contracts {contracts}"
+                )
                 raise typer.Exit(code=1)
             document_ids.append(stored.document_id)
         # Together, so that no run is ever left without its jobs.
@@ -350,6 +383,7 @@ def run(
                 connection,
                 config_path.stem,
                 config_as_read,
+                version,
                 git_commit,
                 code_sha256,
                 contracts,
