@@ -18,11 +18,17 @@ def test_the_longest_job_counts_every_attempt_timing_out_and_every_wait() -> Non
 
 
 def write_package(folder: Path, line_ending: str) -> Path:
-    """Writes a small package of two files, with the given line ending."""
+    """Writes a small package of two files, and its price list, with the line ending."""
     (folder / "storage").mkdir(parents=True)
     (folder / "worker.py").write_bytes(f"a = 1{line_ending}b = 2{line_ending}".encode())
     (folder / "storage" / "jobs.sql").write_bytes(f"SELECT 1;{line_ending}".encode())
+    prices_of(folder).write_bytes(f"[a]{line_ending}".encode())
     return folder
+
+
+def prices_of(package: Path) -> Path:
+    """The price list written next to the package."""
+    return package.parent / f"{package.name}.toml"
 
 
 def test_the_hash_of_the_code_is_the_same_with_either_line_ending(
@@ -32,7 +38,8 @@ def test_the_hash_of_the_code_is_the_same_with_either_line_ending(
     unix = write_package(tmp_path / "unix", "\n")
     windows = write_package(tmp_path / "windows", "\r\n")
 
-    assert hash_of_code(unix) == hash_of_code(windows)
+    unix_hash = hash_of_code(unix, prices_of(unix))
+    assert unix_hash == hash_of_code(windows, prices_of(windows))
 
 
 def test_the_hash_of_the_code_changes_with_any_file_but_not_with_compiled_files(
@@ -40,11 +47,22 @@ def test_the_hash_of_the_code_changes_with_any_file_but_not_with_compiled_files(
 ) -> None:
     """Python's compiled files differ by machine, so they are left out."""
     package = write_package(tmp_path / "package", "\n")
-    before = hash_of_code(package)
+    prices = prices_of(package)
+    before = hash_of_code(package, prices)
 
     (package / "__pycache__").mkdir()
     (package / "__pycache__" / "worker.cpython-313.pyc").write_bytes(b"\x00\x01")
-    assert hash_of_code(package) == before
+    assert hash_of_code(package, prices) == before
 
     (package / "storage" / "jobs.sql").write_bytes(b"SELECT 2;\n")
-    assert hash_of_code(package) != before
+    assert hash_of_code(package, prices) != before
+
+
+def test_the_hash_changes_with_the_price_list(tmp_path: Path) -> None:
+    """A worker without a model's price must not take that model's run."""
+    package = write_package(tmp_path / "package", "\n")
+    before = hash_of_code(package, prices_of(package))
+
+    prices_of(package).write_bytes(b"[a]\n[b]\n")
+
+    assert hash_of_code(package, prices_of(package)) != before

@@ -453,7 +453,7 @@ def run(
     """Queue each contract of a list for the workers, and report the run if it ends."""
     settings = Settings()
     git_commit = committed_code()
-    code_sha256 = hash_of_code(PACKAGE_FOLDER)
+    code_sha256 = hash_of_code(PACKAGE_FOLDER, PRICES_PATH)
     config, config_as_read = read_run_config(config_path)
     ceiling = Decimal(ceiling_usd)
     # Read here too, so that a model with no price fails before anything is queued.
@@ -562,7 +562,7 @@ def worker() -> None:
     log_as_json()
     logger = logging.getLogger(__name__)
     s3_client = make_s3_client(settings)
-    code_sha256 = hash_of_code(PACKAGE_FOLDER)
+    code_sha256 = hash_of_code(PACKAGE_FOLDER, PRICES_PATH)
     stop = threading.Event()
     # Ctrl+C, or `docker stop`: the worker finishes the contract it holds first.
     signal.signal(signal.SIGINT, lambda number, frame: stop.set())

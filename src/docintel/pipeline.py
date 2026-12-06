@@ -72,9 +72,11 @@ class NoTextError(Exception):
     """The text holds no letter: nothing to send, and no retry can help."""
 
 
-def hash_of_code(folder: Path) -> str:
-    """Hashes every file of the package, so the same code gives the same hash anywhere.
+def hash_of_code(folder: Path, price_list: Path) -> str:
+    """Hashes every file of the package and the price list, the same anywhere.
 
+    The price list is in it because a worker prices each answer from its own copy:
+    a worker built before a model's price was added must not take that model's run.
     Line endings are made the same first, because git writes them differently on
     Windows, and paths are sorted as text, because Windows sorts paths otherwise.
     """
@@ -82,9 +84,13 @@ def hash_of_code(folder: Path) -> str:
     for path in folder.rglob("*"):
         if path.is_file() and "__pycache__" not in path.parts:
             names.append(path.relative_to(folder).as_posix())
-    digest = hashlib.sha256()
+    files = []
     for name in sorted(names):
-        content = (folder / name).read_bytes().replace(b"\r\n", b"\n")
+        files.append((name, folder / name))
+    files.append(("price list", price_list))
+    digest = hashlib.sha256()
+    for name, path in files:
+        content = path.read_bytes().replace(b"\r\n", b"\n")
         # The lengths keep one file's end from passing for the next one's start.
         digest.update(f"{name}\0{len(content)}\0".encode())
         digest.update(content)

@@ -38,7 +38,7 @@ FAST_CONFIG = {
     "retries": {"timeout_seconds": 300, "max_attempts": 2, "first_wait_seconds": 0},
 }
 PRICES = read_prices(PRICES_PATH, CONFIG.model.model)
-CODE = hash_of_code(PACKAGE_FOLDER)
+CODE = hash_of_code(PACKAGE_FOLDER, PRICES_PATH)
 
 type Handler = Callable[[httpx2.Request], httpx2.Response]
 
