@@ -92,3 +92,31 @@ def test_a_contract_without_text_from_the_runs_parser_fails_with_the_reason(
     (row,) = extraction_rows(connection, run_id)
     assert row[1:3] == ("failed", f"no text read by docling {DOCLING_VERSION}")
     assert provider.requests == []
+
+
+def test_a_contract_with_no_text_fails_at_once_without_a_call(
+    connection: psycopg.Connection,
+    database_url: str,
+    s3_client: "S3Client",
+    bucket: str,
+    pdf_of_pages: Callable[[list[str]], bytes],
+) -> None:
+    """A blank page, as PDFium reads a scan: nothing is sent, and it is not retried."""
+    pdf = pdf_of_pages([""])
+    documents = store(connection, s3_client, bucket, lambda _: pdf, ["Blank"])
+    provider = FakeProvider(lambda request: response("{}"))
+    run_id = queue_run(connection, documents, Decimal(1))
+
+    work_until_run_ends(connection, database_url, s3_client, bucket, run_id, provider)
+
+    (row,) = extraction_rows(connection, run_id)
+    assert row[1:3] == (
+        "failed",
+        "no text to send: pdfium read no letter in the PDF, which needs a parser"
+        " with OCR",
+    )
+    assert provider.requests == []
+    attempts = connection.execute(
+        "SELECT attempt FROM jobs WHERE run_id = %s", (run_id,)
+    ).fetchone()
+    assert attempts == (1,)

@@ -20,6 +20,7 @@ from docintel.extraction.page_pictures import TooManyPagesError
 from docintel.extraction.prices import PRICES_PATH, read_prices
 from docintel.pipeline import (
     DIRECT,
+    NoTextError,
     RunHeld,
     extract_contract,
     longest_job,
@@ -185,7 +186,7 @@ def work_on(
             )
     except ModelCallError as error:
         return fail_attempt(connection, job, str(error))
-    except TooManyPagesError as error:
+    except (TooManyPagesError, NoTextError) as error:
         return fail_attempt(connection, job, str(error), try_again=False)
     except CeilingReachedError as error:
         reason = f"the ceiling was reached: {error}"

@@ -68,6 +68,10 @@ PACKAGE_FOLDER = Path(__file__).parent
 DIRECT = "direct"
 
 
+class NoTextError(Exception):
+    """The text holds no letter: nothing to send, and no retry can help."""
+
+
 def hash_of_code(folder: Path) -> str:
     """Hashes every file of the package, so the same code gives the same hash anywhere.
 
@@ -232,6 +236,7 @@ def extract_contract(
         CeilingReachedError: The budget cannot cover the next attempt.
         ModelCallError: Every attempt at the first answer failed.
         TooManyPagesError: The run sends pictures, and the pages do not fit.
+        NoTextError: The run sends text, and the parser read none.
     """
     start = time.perf_counter()
     with tracer.start_as_current_span("read text") as span:
@@ -253,6 +258,13 @@ def extract_contract(
         # Nothing is read before the run; drawing the pages is in the time below.
         parse_seconds = 0.0
     else:
+        # A model given no text answers that the contract says nothing, and that
+        # passes every check; a scan needs a parser with OCR, or a reviewer.
+        if not has_letters(pages):
+            raise NoTextError(
+                f"no text to send: {run.config.parser} read no letter in the PDF,"
+                " which needs a parser with OCR"
+            )
         request = build_request(run.config.model, run.config.prompt_version, pages)
     first = ask_and_check(connection, s3_client, bucket, run, "first", request, pages)
     outputs = [first]
@@ -299,6 +311,11 @@ def extract_contract(
         extract_seconds=sum(output.seconds for output in outputs),
         total_seconds=parse_seconds + time.perf_counter() - start,
     )
+
+
+def has_letters(pages: tuple[str, ...]) -> bool:
+    """Says whether any page holds a letter."""
+    return any(character.isalpha() for character in "".join(pages))
 
 
 def status_of(outputs: list[ModelOutput]) -> str:
