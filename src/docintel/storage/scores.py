@@ -10,6 +10,13 @@ import psycopg
 from psycopg.rows import TupleRow
 from psycopg.types.json import Jsonb
 
+# A scanned-looking copy is named as the document it was drawn from, whose CUAD
+# answers it has, in every file of a run's results alike.
+CONTRACT_NAME = "coalesce(originals.file_name, documents.file_name)"
+WITH_ORIGINALS = (
+    " LEFT JOIN documents AS originals ON originals.id = documents.made_from"
+)
+
 
 @dataclass(frozen=True)
 class RunRow:
@@ -127,8 +134,7 @@ def read_extractions(
     answers it has.
     """
     rows = connection.execute(
-        "SELECT extractions.id, documents.id,"
-        " coalesce(originals.file_name, documents.file_name), status, record,"
+        f"SELECT extractions.id, documents.id, {CONTRACT_NAME}, status, record,"
         " (SELECT model_outputs.record FROM model_outputs"
         "   WHERE extraction_id = extractions.id AND kind = 'first'),"
         " coalesce(failure_reason, (SELECT message FROM validation_issues"
@@ -138,9 +144,7 @@ def read_extractions(
         " cached_input_tokens, output_tokens, cost_usd, coalesce(parse_seconds, 0),"
         " extract_seconds, total_seconds"
         " FROM extractions JOIN documents ON documents.id = extractions.document_id"
-        " LEFT JOIN documents AS originals ON originals.id = documents.made_from"
-        " WHERE run_id = %s"
-        " ORDER BY coalesce(originals.file_name, documents.file_name)",
+        f"{WITH_ORIGINALS} WHERE run_id = %s ORDER BY 3",
         (run_id,),
     ).fetchall()
     return [ExtractionRow(*row) for row in rows]
@@ -151,12 +155,12 @@ def read_outputs(
 ) -> list[tuple[str, str, bool, bool, int, int, int, Decimal, float]]:
     """Reads every output of a run, as the rows of its result file."""
     rows = connection.execute(
-        "SELECT file_name, kind, passed, model_outputs.from_cache,"
+        f"SELECT {CONTRACT_NAME}, kind, passed, model_outputs.from_cache,"
         " model_outputs.input_tokens, model_outputs.cached_input_tokens,"
         " model_outputs.output_tokens, model_outputs.cost_usd, seconds"
         " FROM model_outputs JOIN extractions ON extractions.id = extraction_id"
         " JOIN documents ON documents.id = document_id"
-        " WHERE run_id = %s ORDER BY file_name, kind",
+        f"{WITH_ORIGINALS} WHERE run_id = %s ORDER BY 1, kind",
         (run_id,),
     ).fetchall()
     return [
@@ -173,10 +177,10 @@ def read_problems(
     Their messages are left out: they can quote the contract.
     """
     rows = connection.execute(
-        "SELECT file_name, output_kind, layer, rule, field_name, severity"
+        f"SELECT {CONTRACT_NAME}, output_kind, layer, rule, field_name, severity"
         " FROM validation_issues JOIN extractions ON extractions.id = extraction_id"
         " JOIN documents ON documents.id = document_id"
-        " WHERE run_id = %s ORDER BY file_name, output_kind, position",
+        f"{WITH_ORIGINALS} WHERE run_id = %s ORDER BY 1, output_kind, position",
         (run_id,),
     ).fetchall()
     return [(row[0], row[1], row[2], row[3], row[4], row[5]) for row in rows]
@@ -221,11 +225,12 @@ def read_scores(
             the answers the contracts ended with.
     """
     rows = connection.execute(
-        "SELECT documents.file_name, scores.field_name, true_positives,"
+        f"SELECT {CONTRACT_NAME}, scores.field_name, true_positives,"
         " false_positives, false_negatives, skip_rule"
         " FROM scores JOIN extractions ON extractions.id = scores.extraction_id"
         " JOIN documents ON documents.id = extractions.document_id"
-        " WHERE extractions.run_id = %s AND output = %s ORDER BY 1, 2",
+        f"{WITH_ORIGINALS} WHERE extractions.run_id = %s AND output = %s"
+        " ORDER BY 1, 2",
         (run_id, output),
     ).fetchall()
     return [(row[0], row[1], row[2], row[3], row[4], row[5]) for row in rows]
