@@ -104,6 +104,7 @@ def test_the_table_shows_both_runs_and_the_cascade(tmp_path: Path) -> None:
     assert "| `strong` alone |" in markdown
     assert "| `cheap`, then `strong` | 100.0" in markdown
     assert "| 2 of 4 | $363.00 | 75.0% |" in markdown
+    assert "micro F1 +0.0 (+0.0 to +0.0) points against `strong` alone" in markdown
     csv_lines = (tmp_path / "out" / "cascade.csv").read_text(encoding="utf-8")
     assert "cheap,strong,1.0,2," in csv_lines
 

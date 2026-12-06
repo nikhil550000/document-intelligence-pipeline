@@ -35,6 +35,7 @@ from docintel.evaluation.report import (
     with_interval,
 )
 from docintel.evaluation.scoring import CountsByContract
+from docintel.evaluation.validation_report import points
 
 # A contract that ended any other way needs a reviewer, so it is sent on.
 PASSED_STATUSES = ("valid", "repaired")
@@ -227,14 +228,9 @@ def write_cascades(folder: Path, title: str, cascades: list[Cascade]) -> None:
 
 def difference_line(cascade: Cascade) -> str:
     """Says how far the cascade is from the stronger run alone, in words."""
-    interval_text = "no interval"
-    if cascade.difference_interval is not None:
-        interval_text = (
-            f"95% interval {percent(cascade.difference_interval.low)}"
-            f" to {percent(cascade.difference_interval.high)}"
-        )
     return (
         f"- `{cascade.cheap.name}`, then `{cascade.strong.name}`: micro F1"
-        f" {percent(cascade.difference)} points from `{cascade.strong.name}` alone"
-        f" ({interval_text}, on the same drawn contracts)."
+        f" {points(cascade.difference, cascade.difference_interval)} points against"
+        f" `{cascade.strong.name}` alone, with its 95% interval on the same drawn"
+        " contracts."
     )
