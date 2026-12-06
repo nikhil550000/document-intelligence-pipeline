@@ -19,6 +19,7 @@ from opentelemetry import trace
 
 from docintel.config import Settings
 from docintel.domain.fields import ALL_FIELDS, NON_CLAUSE_FIELDS
+from docintel.evaluation.cascade import combine, write_cascades
 from docintel.evaluation.comparison import decide, read_run_result, write_comparison
 from docintel.evaluation.contracts import LEFT_OUT, PDF_FOLDER, find_contract_pdfs
 from docintel.evaluation.cuad import MASTER_CLAUSES_PATH, load_cuad_answers
@@ -721,11 +722,7 @@ def compare(
     """Compare reported runs on the same contracts, and name the best for its cost."""
     results = []
     for run_id in run_ids:
-        folders = list(REPORTS_FOLDER.glob(f"*-{run_id}"))
-        if len(folders) != 1:
-            typer.echo(f"Run {run_id} has no report. Run: docintel report {run_id}")
-            raise typer.Exit(code=1)
-        results.append(read_run_result(folders[0]))
+        results.append(read_run_result(report_folder(run_id)))
     try:
         verdict = decide(results)
     except ValueError as error:
@@ -735,3 +732,34 @@ def compare(
     write_comparison(folder, name, results, verdict)
     typer.echo((folder / "comparison.md").read_text(encoding="utf-8"))
     typer.echo(f"Written to {folder}.")
+
+
+@app.command("cascade")
+def cascade(
+    cheap_run_id: str,
+    strong_run_ids: list[str],
+    name: str = typer.Option(help="The comparison's name, and its folder in reports/."),
+) -> None:
+    """Work out what sending only the contracts that need review on would give."""
+    cascades = []
+    for strong_run_id in strong_run_ids:
+        try:
+            cascades.append(
+                combine(report_folder(cheap_run_id), report_folder(strong_run_id))
+            )
+        except ValueError as error:
+            typer.echo(f"No cascade: {error}.")
+            raise typer.Exit(code=1) from error
+    folder = REPORTS_FOLDER / name
+    write_cascades(folder, f"{name}: cascades", cascades)
+    typer.echo((folder / "cascade.md").read_text(encoding="utf-8"))
+    typer.echo(f"Written to {folder}.")
+
+
+def report_folder(run_id: str) -> Path:
+    """Finds a reported run's folder of result files, or stops with what to run."""
+    folders = list(REPORTS_FOLDER.glob(f"*-{run_id}"))
+    if len(folders) != 1:
+        typer.echo(f"Run {run_id} has no report. Run: docintel report {run_id}")
+        raise typer.Exit(code=1)
+    return folders[0]

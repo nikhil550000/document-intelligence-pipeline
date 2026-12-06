@@ -138,6 +138,12 @@ uv run docintel compare <run id> <run id> ... --name <name>
 
 This puts reported runs on the same contracts side by side, from their exported files only: micro and macro F1 with their 95% intervals, F1 per field type, cost per 1,000 contracts (the model at list price, and the machine time of reading the text, priced as an AWS c7i.2xlarge at $0.357 an hour: reading a contract costs a machine's time as a model call costs tokens), seconds per contract (median and 95th percentile) and the straight-through rate. It then names a winner. The run with the best micro F1 is compared with the next on the same 1,000 draws of contracts, which gives a 95% interval for the difference between them. If the interval does not hold zero, the better one wins; if it does, the two are not clearly different, and the cheaper one wins. The table is written as Markdown and CSV into `reports/<name>/`. Runs on different contracts are refused.
 
+```
+uv run docintel cascade <cheap run id> <stronger run id> ... --name <name>
+```
+
+This works out, from the stored results of runs on the same contracts and with no new call, what a cascade would give: every contract sent to the cheap model, and only those that would go to a reviewer (for review, or failed) sent on to the stronger one, whose record is then kept. For each stronger run it writes a row for each run alone and one for the cascade: micro F1 with its 95% interval, how many contracts were sent on, cost per 1,000 contracts (the cheap model for all, the stronger for those sent on, and reading each text once) and the straight-through rate, then how far the cascade's micro F1 is from the stronger run alone, with the interval of that difference. It is written as `cascade.md` and `cascade.csv` into `reports/<name>/`.
+
 ### Run the checks
 
 ```
