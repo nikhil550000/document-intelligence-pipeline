@@ -52,6 +52,8 @@ class ExtractionRow:
     cached_input_tokens: int
     output_tokens: int
     cost_usd: Decimal
+    # The parser's time, when the text was stored; 0 when nothing was read.
+    parse_seconds: float
     extract_seconds: float | None
     total_seconds: float
 
@@ -133,8 +135,8 @@ def read_extractions(
         "   WHERE extraction_id = extractions.id"
         "   ORDER BY output_kind = 'repair' DESC, position LIMIT 1)),"
         " model, prompt_version, schema_version, from_cache, input_tokens,"
-        " cached_input_tokens, output_tokens, cost_usd, extract_seconds,"
-        " total_seconds"
+        " cached_input_tokens, output_tokens, cost_usd, coalesce(parse_seconds, 0),"
+        " extract_seconds, total_seconds"
         " FROM extractions JOIN documents ON documents.id = extractions.document_id"
         " LEFT JOIN documents AS originals ON originals.id = documents.made_from"
         " WHERE run_id = %s"

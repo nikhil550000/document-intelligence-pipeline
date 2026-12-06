@@ -7,6 +7,7 @@ import pytest
 
 from docintel.domain.fields import ALL_FIELDS
 from docintel.evaluation.comparison import (
+    cost_per_contract,
     decide,
     read_run_result,
     straight_through_rate,
@@ -22,6 +23,7 @@ def write_run(
     governing_law: dict[str, tuple[int, int, int]],
     cost_usd: str,
     status: str = "valid",
+    parse_seconds: float = 0.0,
 ) -> Path:
     """Exports a run whose only counts are those of governing law, by contract."""
     scores: list[ScoreRow] = []
@@ -43,6 +45,7 @@ def write_run(
                 cached_input_tokens=0,
                 output_tokens=100,
                 cost_usd=Decimal(cost_usd),
+                parse_seconds=parse_seconds,
                 total_seconds=2.0,
             )
         )
@@ -115,10 +118,28 @@ def test_the_comparison_is_written_with_each_runs_figures(tmp_path: Path) -> Non
 
     markdown = (tmp_path / "e1" / "comparison.md").read_text(encoding="utf-8")
     assert "| `flagged` | 20 | 100.0 (100.0 to 100.0) |" in markdown
-    assert "| $2.00 | 2.0 | 2.0 | 0.0% |" in markdown
+    assert "| $2.00 | $0.00 | 2.0 | 2.0 | 0.0% |" in markdown
     assert "**`flagged` wins**" in markdown
     csv_lines = (tmp_path / "e1" / "comparison.csv").read_text().splitlines()
     assert csv_lines[0].startswith("run,contracts,micro_f1,macro_f1,f1_text,")
+    assert "cost_per_thousand_usd,reading_per_thousand_usd," in csv_lines[0]
     assert csv_lines[2].startswith("plain,20,0.0,")
     assert straight_through_rate(results[0]) == 0.0
     assert straight_through_rate(results[1]) == 1.0
+
+
+def test_reading_time_counts_in_the_cost(tmp_path: Path) -> None:
+    """Fewer tokens do not win when reading the text took an hour of machine time.
+
+    One hour of reading over 20 contracts is $0.357 / 20, about $0.018 each, far
+    more than the $0.001 the cheaper model call saves.
+    """
+    counts = every_contract((1, 0, 0))
+    slow_reader = write_run(tmp_path / "slow", counts, "0.0010", parse_seconds=180.0)
+    fast_reader = write_run(tmp_path / "fast", counts, "0.0020")
+
+    verdict = decide([read_run_result(slow_reader), read_run_result(fast_reader)])
+
+    assert not verdict.clearly_better
+    assert verdict.winner.name == "fast"
+    assert cost_per_contract(read_run_result(slow_reader)) == Decimal("0.018850")

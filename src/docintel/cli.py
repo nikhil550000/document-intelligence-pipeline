@@ -659,6 +659,7 @@ def report_run(
                     cached_input_tokens=extraction.cached_input_tokens,
                     output_tokens=extraction.output_tokens,
                     cost_usd=extraction.cost_usd,
+                    parse_seconds=extraction.parse_seconds,
                     total_seconds=extraction.total_seconds,
                 )
             )

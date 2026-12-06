@@ -69,6 +69,7 @@ def contract_results(names: list[str]) -> list[ContractResult]:
                 cached_input_tokens=200,
                 output_tokens=100,
                 cost_usd=Decimal("0.0010"),
+                parse_seconds=0.0,
                 total_seconds=float(number),
             )
         )

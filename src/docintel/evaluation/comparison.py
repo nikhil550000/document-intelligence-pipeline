@@ -18,13 +18,17 @@ from docintel.evaluation.report import (
     SCORES_FILE,
     SqlReport,
     compute_report,
-    cost_per_thousand,
     counts_from_file,
     percent,
     table,
     with_interval,
 )
 from docintel.evaluation.scoring import CountsByContract
+
+# Reading a contract takes a machine's time as a model call takes tokens. Priced
+# as an AWS c7i.2xlarge, 8 vCPUs and 16 GB like the machine the text was read on:
+# on demand in US East, read on 2026-12-06.
+MACHINE_USD_PER_HOUR = Decimal("0.357")
 
 
 @dataclass(frozen=True)
@@ -70,8 +74,16 @@ def micro_f1(result: RunResult) -> float:
 
 
 def cost_per_contract(result: RunResult) -> Decimal:
-    """What one contract cost at list price, cached answers included."""
-    return result.report.cost_usd / result.report.attempted
+    """What one contract cost: the model at list price and reading its text."""
+    # Cached answers are counted at list price too, so runs compare fairly.
+    model_cost = result.report.cost_usd / result.report.attempted
+    return model_cost + reading_cost_per_contract(result)
+
+
+def reading_cost_per_contract(result: RunResult) -> Decimal:
+    """What the machine time of reading one contract's text cost."""
+    seconds = Decimal(result.report.parse_seconds) / result.report.attempted
+    return seconds * MACHINE_USD_PER_HOUR / 3600
 
 
 def straight_through_rate(result: RunResult) -> float:
@@ -128,6 +140,7 @@ def write_comparison(
         header.append(f"F1 {field_type.value}")
     header += [
         "Cost per 1,000",
+        "Of it, reading",
         "Seconds, median",
         "Seconds, 95th",
         "Straight-through",
@@ -148,10 +161,12 @@ def write_comparison(
             type_interval = intervals.by_field_type[FieldType(line.name)].f1
             cells.append(with_interval(line.scores.f1, type_interval))
             type_f1s.append(line.scores.f1)
-        per_thousand = cost_per_thousand(report.cost_usd, report.attempted)
+        per_thousand = cost_per_contract(result) * 1000
+        reading_per_thousand = reading_cost_per_contract(result) * 1000
         straight_through = straight_through_rate(result)
         cells += [
             f"${per_thousand:.2f}",
+            f"${reading_per_thousand:.2f}",
             f"{report.seconds_median:.1f}",
             f"{report.seconds_95th:.1f}",
             f"{percent(straight_through)}%",
@@ -165,6 +180,7 @@ def write_comparison(
                 report.macro.f1,
                 *type_f1s,
                 per_thousand,
+                reading_per_thousand,
                 report.seconds_median,
                 report.seconds_95th,
                 straight_through,
@@ -176,7 +192,9 @@ def write_comparison(
     lines += [
         "",
         "F1 in percent, with its 95% interval from the contracts drawn again."
-        " Cost at list price, for every answer, cached or not. Seconds per"
+        " Cost per 1,000 contracts: the model at list price, for every answer,"
+        " cached or not, and the machine time of reading the text, at"
+        f" ${MACHINE_USD_PER_HOUR} an hour. Seconds per"
         " contract, from the start of parsing to the stored record; a parser's"
         " time is the time it took when its text was stored.",
         "",
@@ -191,6 +209,7 @@ def write_comparison(
         csv_header.append(f"f1_{field_type.value}")
     csv_header += [
         "cost_per_thousand_usd",
+        "reading_per_thousand_usd",
         "seconds_median",
         "seconds_95th",
         "straight_through_rate",

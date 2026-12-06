@@ -51,6 +51,8 @@ class ContractResult:
     cached_input_tokens: int
     output_tokens: int
     cost_usd: Decimal
+    # The parser's time, spent once when the text was stored.
+    parse_seconds: float
     total_seconds: float
 
 
@@ -81,6 +83,8 @@ class SqlReport:
     seconds_mean: float
     seconds_median: float
     seconds_95th: float
+    # Every contract's parse time, added up.
+    parse_seconds: float
 
 
 def export_run(
@@ -115,6 +119,7 @@ def export_run(
                 result.cached_input_tokens,
                 result.output_tokens,
                 result.cost_usd,
+                result.parse_seconds,
                 result.total_seconds,
             )
         )
@@ -179,6 +184,7 @@ CONTRACTS_COLUMNS = {
     "cached_input_tokens": "INTEGER",
     "output_tokens": "INTEGER",
     "cost_usd": "DECIMAL(12, 6)",
+    "parse_seconds": "DOUBLE",
     "total_seconds": "DOUBLE",
 }
 
@@ -275,7 +281,7 @@ def compute_report(folder: Path) -> SqlReport:
             "SELECT count(*), count(*) FILTER (WHERE answered),"
             " coalesce(sum(cost_usd), 0),"
             " avg(total_seconds), median(total_seconds),"
-            " quantile_cont(total_seconds, 0.95)"
+            " quantile_cont(total_seconds, 0.95), coalesce(sum(parse_seconds), 0)"
             " FROM read_parquet($contracts)",
             contracts_file,
         ).fetchone()
@@ -317,6 +323,7 @@ def compute_report(folder: Path) -> SqlReport:
         seconds_mean=summary[3],
         seconds_median=summary[4],
         seconds_95th=summary[5],
+        parse_seconds=summary[6],
     )
 
 
