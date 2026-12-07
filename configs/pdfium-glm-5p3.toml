@@ -10,6 +10,11 @@ max_tokens = 16384
 # The lowest it takes: it is a thinking-only model and refuses "none". Its
 # thinking is paid as output, and is part of what this model costs.
 reasoning_effort = "low"
+# The most tokens of one request, read from Fireworks' model list on 2026-12-07.
+context_window = 1048576
+# The fewest bytes of contract text one token held on dev, 2.93, measured
+# on 2026-12-07 from the provider's counts, rounded down to be safe.
+bytes_per_token = 2.5
 
 [retries]
 timeout_seconds = 300

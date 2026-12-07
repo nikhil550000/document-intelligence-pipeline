@@ -61,6 +61,7 @@ from docintel.evaluation.validation_report import (
     validation_lines,
 )
 from docintel.extraction.client import make_sdk
+from docintel.extraction.merge import merge_stored_records
 from docintel.extraction.prices import PRICES_PATH, read_price_list, read_prices
 from docintel.parsing import pdfium
 from docintel.parsing.parsers import parser_version
@@ -642,7 +643,12 @@ def report_run(
                 gold_by_field[field_name] = read_gold_row(
                     fields[field_name], kind, rule, values
                 )
-            records = {"first": extraction.first_record, "final": extraction.record}
+            # A contract answered in parts is scored on its parts' first answers
+            # merged, as its final record is merged from the answers kept.
+            records = {
+                "first": merge_stored_records(extraction.first_records),
+                "final": extraction.record,
+            }
             for output, record in records.items():
                 for score_row in score_rows(gold_by_field, answers_of_record(record)):
                     score_values.append((extraction.extraction_id, output, *score_row))
@@ -655,6 +661,7 @@ def report_run(
                     status=extraction.status,
                     answered=extraction.record is not None,
                     reason=reason,
+                    parts=extraction.parts,
                     from_cache=extraction.from_cache,
                     input_tokens=extraction.input_tokens,
                     cached_input_tokens=extraction.cached_input_tokens,

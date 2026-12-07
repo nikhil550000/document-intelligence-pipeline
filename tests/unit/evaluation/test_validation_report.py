@@ -48,6 +48,7 @@ def contract_results(statuses: dict[str, str]) -> list[ContractResult]:
                 status=status,
                 answered=not failed,
                 reason="timed out" if failed else None,
+                parts=None if failed else PARTS.get(contract, 1),
                 from_cache=False,
                 input_tokens=1000,
                 cached_input_tokens=200,
@@ -68,6 +69,8 @@ def output(contract: str, kind: str, from_cache: bool, seconds: float) -> Output
 
 # Five contracts. The repair corrects the governing law of b, and changes nothing in
 # c, which still has an error. The calls for d all failed. CUAD has nothing in e.
+# c was answered in three parts and e in two.
+PARTS = {"c.pdf": 3, "e.pdf": 2}
 STATUSES = {
     "a.pdf": "valid",
     "b.pdf": "repaired",
@@ -212,6 +215,10 @@ def test_the_section_says_what_was_computed(folder: Path) -> None:
     assert "| grounding | quote_not_found | error | 3 | 2 |" in markdown
     assert "| needs_review | 1 | 20.0 |" in markdown
     assert "**Straight-through rate: 60.0%**" in markdown
+    assert (
+        "Split into parts, as too long for one request: 2 contracts, in 5 parts,"
+        " at most 3 in one." in markdown
+    )
     assert "| Micro | 66.7 / 57.1 / 61.5 | 83.3 / 71.4 / 76.9 | +16.7 (" in markdown
     # The mean over the two fields that have any counts.
     assert "| Macro | 66.7 / 58.3 / 61.9 | 83.3 / 70.8 / 76.2 | +16.7 (" in markdown
@@ -257,6 +264,7 @@ def test_a_run_without_repairs_shows_a_change_of_zero(tmp_path: Path) -> None:
     markdown = "\n".join(validation_lines(report))
     assert "The checks found nothing." in markdown
     assert "**Straight-through rate: 100.0%**" in markdown
+    assert "Every contract was sent whole, in one request." in markdown
     assert "Left out: the 41 of 41 fields that score the same" in markdown
     assert "No record needs review" in markdown
     assert "No repair was answered." in markdown

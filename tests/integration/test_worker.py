@@ -443,7 +443,10 @@ def test_a_contract_leaves_one_trace_with_a_span_for_each_step(
     pdf_of_pages: Callable[[list[str]], bytes],
     spans: InMemorySpanExporter,
 ) -> None:
-    """The steps hang from the contract, the call from the extraction; no text."""
+    """The steps hang from the contract, the call from the extraction; no text.
+
+    The model's answer and its checks hang from the one part a whole contract is.
+    """
     empty_record["non_compete"] = {"evidence": [{"text": "Alpha"}], "present": True}
     (document,) = store(connection, s3_client, bucket, pdf_of_pages, ["Alpha"])
     provider = FakeProvider(lambda request: response(json.dumps(empty_record)))
@@ -459,18 +462,26 @@ def test_a_contract_leaves_one_trace_with_a_span_for_each_step(
         "contract",
         "extract",
         "model call",
+        "part",
         "read text",
         "store",
     ]
     for spans_of_name in by_name.values():
         assert len(spans_of_name) == 1
     (contract,) = by_name["contract"]
+    (part,) = by_name["part"]
     (extract,) = by_name["extract"]
     assert parent_of(contract) is None
-    for name in by_name:
-        if name not in ["contract", "model call"]:
-            assert parent_of(by_name[name][0]) == contract.context.span_id
+    for name in ["part", "read text", "store"]:
+        assert parent_of(by_name[name][0]) == contract.context.span_id
+    for name in ["extract", "check structure", "check consistency", "check grounding"]:
+        assert parent_of(by_name[name][0]) == part.context.span_id
     assert parent_of(by_name["model call"][0]) == extract.context.span_id
+    assert part.attributes == {
+        "openinference.span.kind": "CHAIN",
+        "docintel.part": 1,
+        "docintel.parts": 1,
+    }
     trace_ids = set()
     for spans_of_name in by_name.values():
         trace_ids.add(spans_of_name[0].context.trace_id)

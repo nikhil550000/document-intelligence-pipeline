@@ -333,15 +333,15 @@ def test_the_repair_has_a_span_with_a_call_and_checks_of_its_own_and_no_text(
     quoting: Callable[[str], str],
     spans: InMemorySpanExporter,
 ) -> None:
-    """The second round hangs from the repair, as the first does from the contract."""
+    """The second round hangs from the repair, as the first does from the part."""
     provider = model(first=says(quoting("Beta")), repair=says(quoting("Alpha")))
 
     run_contract(provider)
 
     by_name = finished_spans(spans)
-    (contract,) = by_name["contract"]
+    (part,) = by_name["part"]
     (repair,) = by_name["repair"]
-    assert parent_of(repair) == contract.context.span_id
+    assert parent_of(repair) == part.context.span_id
     for name in [
         "extract",
         "check structure",
@@ -349,7 +349,7 @@ def test_the_repair_has_a_span_with_a_call_and_checks_of_its_own_and_no_text(
         "check grounding",
     ]:
         first_span, repair_span = by_name[name]
-        assert parent_of(first_span) == contract.context.span_id
+        assert parent_of(first_span) == part.context.span_id
         assert parent_of(repair_span) == repair.context.span_id
     for extract, call in zip(by_name["extract"], by_name["model call"], strict=True):
         assert parent_of(call) == extract.context.span_id

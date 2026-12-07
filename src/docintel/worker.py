@@ -22,6 +22,7 @@ from docintel.pipeline import (
     DIRECT,
     NoTextError,
     RunHeld,
+    count_parts,
     extract_contract,
     longest_job,
     run_config_from,
@@ -179,8 +180,11 @@ def work_on(
     if stored is None:
         reason = f"no text read by {parser} {run.parser_version}"
         return fail_attempt(connection, job, reason)
+    # Counted before the heartbeat starts, as how long it may hold the job
+    # depends on how many requests the contract takes.
+    parts = count_parts(s3_client, bucket, held.config, stored)
     try:
-        with heartbeat(heartbeat_connection, job, longest_job(held.config)):
+        with heartbeat(heartbeat_connection, job, longest_job(held.config, parts)):
             extraction = extract_contract(
                 connection, s3_client, bucket, held, job.document_id, stored
             )

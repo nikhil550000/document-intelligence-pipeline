@@ -43,23 +43,26 @@ def insert_extraction(
 ) -> int:
     """Writes an extraction of a new document in a new run and returns its id.
 
-    A failed call has no response; every other extraction has one.
+    A failed call has no response and no parts; every other extraction has both.
     """
     response_sha256 = None
+    parts = None
     if status != "failed":
         response_sha256 = SHA256
+        parts = 1
     row = connection.execute(
-        "INSERT INTO extractions (run_id, document_id, status, record,"
+        "INSERT INTO extractions (run_id, document_id, status, record, parts,"
         " failure_reason, model, prompt_version, schema_version, request_sha256,"
         " response_sha256, from_cache, input_tokens, cached_input_tokens,"
         " output_tokens, cost_usd, total_seconds)"
-        " VALUES (%s, %s, %s, %s, %s, 'a-model', '1', '1', %s, %s, false, 100, 0,"
-        " 50, 0.01, 2.5) RETURNING id",
+        " VALUES (%s, %s, %s, %s, %s, %s, 'a-model', '1', '1', %s, %s, false, 100,"
+        " 0, 50, 0.01, 2.5) RETURNING id",
         (
             insert_run(connection),
             insert_document(connection),
             status,
             record,
+            parts,
             failure_reason,
             SHA256,
             response_sha256,

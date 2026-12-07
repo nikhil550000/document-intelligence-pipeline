@@ -35,6 +35,8 @@ class StoredText:
 class ModelOutput:
     """One answer of the model for a contract, and what the checks found in it."""
 
+    # The part of the contract it answers, counted from 1; 1 for a contract whole.
+    part: int
     # "first", or "repair" for the answer to the errors of the first.
     kind: str
     # The answer itself. Not stored again: it is in the response.
@@ -55,8 +57,9 @@ class ModelOutput:
 class Extraction:
     """What one contract gave in a run: a record, problems, or a failure.
 
-    The hashes are those of the output whose record is kept. The tokens, the cost
-    and the seconds are those of every output together.
+    The hashes are those of the output whose record is kept, the first part's for
+    a record merged from parts. The tokens, the cost and the seconds are those of
+    every output together.
     """
 
     document_id: UUID
@@ -64,6 +67,11 @@ class Extraction:
     record: ContractRecord | None
     # None for a failure.
     outputs: list[ModelOutput]
+    # How many parts the contract was answered in: 1 when it was sent whole, and
+    # None for a failure, which has no record to have made from parts.
+    parts: int | None
+    # What the checks found in a record merged from parts; empty for one part.
+    merged_problems: list[Problem]
     failure_reason: str | None
     model: str
     prompt_version: str
@@ -207,17 +215,18 @@ def add_extraction(
     """Writes the extraction with its field values and outputs, all at once."""
     with connection.transaction():
         row = connection.execute(
-            "INSERT INTO extractions (run_id, document_id, status, record,"
+            "INSERT INTO extractions (run_id, document_id, status, record, parts,"
             " failure_reason, model, prompt_version, schema_version, request_sha256,"
             " response_sha256, from_cache, input_tokens, cached_input_tokens,"
             " output_tokens, cost_usd, parse_seconds, extract_seconds, total_seconds)"
             " VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s,"
-            " %s, %s) RETURNING id",
+            " %s, %s, %s) RETURNING id",
             (
                 run_id,
                 extraction.document_id,
                 extraction.status,
                 record_as_json(extraction.record),
+                extraction.parts,
                 extraction.failure_reason,
                 extraction.model,
                 extraction.prompt_version,
@@ -241,6 +250,21 @@ def add_extraction(
             add_field_values(connection, extraction_id, extraction.record)
         for output in extraction.outputs:
             add_output(connection, extraction_id, output)
+        for position, problem in enumerate(extraction.merged_problems):
+            connection.execute(
+                "INSERT INTO merged_record_issues (extraction_id, position, layer,"
+                " rule, field_name, message, severity)"
+                " VALUES (%s, %s, %s, %s, %s, %s, %s)",
+                (
+                    extraction_id,
+                    position,
+                    problem.layer,
+                    problem.rule,
+                    problem.field,
+                    problem.message,
+                    problem.severity.value,
+                ),
+            )
     return extraction_id
 
 
@@ -256,12 +280,13 @@ def add_output(
 ) -> None:
     """Writes one output of the model, and the problems found in it."""
     connection.execute(
-        "INSERT INTO model_outputs (extraction_id, kind, request_sha256,"
+        "INSERT INTO model_outputs (extraction_id, part, kind, request_sha256,"
         " response_sha256, from_cache, input_tokens, cached_input_tokens,"
         " output_tokens, cost_usd, seconds, record, passed)"
-        " VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)",
+        " VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)",
         (
             extraction_id,
+            output.part,
             output.kind,
             output.request_sha256,
             output.response_sha256,
@@ -277,11 +302,12 @@ def add_output(
     )
     for position, problem in enumerate(output.problems):
         connection.execute(
-            "INSERT INTO validation_issues (extraction_id, output_kind, position,"
-            " layer, rule, field_name, message, severity)"
-            " VALUES (%s, %s, %s, %s, %s, %s, %s, %s)",
+            "INSERT INTO validation_issues (extraction_id, part, output_kind,"
+            " position, layer, rule, field_name, message, severity)"
+            " VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s)",
             (
                 extraction_id,
+                output.part,
                 output.kind,
                 position,
                 problem.layer,

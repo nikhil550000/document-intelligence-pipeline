@@ -13,7 +13,7 @@ import pytest
 
 from docintel.cli import RunNotReportableError, report_run
 from docintel.domain.fields import ALL_FIELDS, FieldType
-from docintel.domain.problems import Problem
+from docintel.domain.problems import Problem, Severity
 from docintel.domain.record import SCHEMA_VERSION, ContractRecord
 from docintel.evaluation.contracts import LEFT_OUT, PDF_FOLDER, find_contract_pdfs
 from docintel.evaluation.cuad import MASTER_CLAUSES_PATH, load_cuad_answers
@@ -37,6 +37,7 @@ from docintel.storage.runs import (
     add_run,
     finish_run,
 )
+from docintel.storage.scores import read_problems
 
 
 def nothing_labelled() -> dict[str, GoldAnswer]:
@@ -59,6 +60,7 @@ def extraction(
         read = ContractRecord.model_validate_json(json.dumps(record))
         outputs.append(
             ModelOutput(
+                part=1,
                 kind="first",
                 content=json.dumps(record),
                 request_sha256="a" * 64,
@@ -78,6 +80,8 @@ def extraction(
         status=status,
         record=read,
         outputs=outputs,
+        parts=None if failure else 1,
+        merged_problems=[],
         failure_reason=failure,
         model="a-model",
         prompt_version="1",
@@ -240,6 +244,51 @@ def test_a_repair_is_reported_as_what_it_changed_from_the_first_answer(
         "SELECT output, sum(true_positives) FROM scores GROUP BY output ORDER BY 1"
     ).fetchall()
     assert stored == [("final", 2), ("first", 1)]
+
+
+def test_a_contract_in_parts_is_scored_on_its_parts_first_answers_merged(
+    connection: psycopg.Connection, tmp_path: Path, empty_record: dict[str, Any]
+) -> None:
+    """Part 1 finds the governing law and part 2 the non-compete, before any repair.
+
+    Scored on part 1's first answer alone, the non-compete would be missed.
+    """
+    gold = {"a.pdf": nothing_labelled()}
+    gold["a.pdf"]["governing_law"] = AcceptedValues(("Nevada",))
+    gold["a.pdf"]["non_compete"] = AcceptedValues((True,))
+    run_id = new_run(connection)
+    nevada = {"evidence": [{"text": "Nevada"}], "value": "Nevada"}
+    empty_record["governing_law"] = nevada
+    first_part = extraction(document(connection, "a.pdf"), empty_record, None)
+    empty_record["non_compete"] = {"evidence": [{"text": "No"}], "present": True}
+    whole = extraction(first_part.document_id, empty_record, None)
+    second_part = replace(whole.outputs[0], part=2)
+    disagree = Problem(
+        "merge", "parts_disagree", "effective_date", "Two dates.", Severity.WARNING
+    )
+    merged = replace(
+        whole,
+        outputs=[first_part.outputs[0], second_part],
+        parts=2,
+        merged_problems=[disagree],
+    )
+    add_extraction(connection, run_id, merged)
+    finish_run(connection, run_id, "complete", None)
+
+    folder = report_run(connection, run_id, gold, tmp_path)
+
+    stored = connection.execute(
+        "SELECT output, sum(true_positives) FROM scores GROUP BY output ORDER BY 1"
+    ).fetchall()
+    assert stored == [("final", 2), ("first", 2)]
+    assert read_problems(connection, run_id) == [
+        ("a.pdf", "merged", "merge", "parts_disagree", "effective_date", "warning")
+    ]
+    markdown = (folder / "report.md").read_text(encoding="utf-8")
+    assert (
+        "Split into parts, as too long for one request: 1 contracts, in 2 parts,"
+        " at most 2 in one." in markdown
+    )
 
 
 def test_a_run_that_did_not_finish_is_not_reported(

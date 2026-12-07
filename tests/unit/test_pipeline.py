@@ -1,20 +1,48 @@
 """Tests for the parts of the pipeline that need no services."""
 
+import json
+from dataclasses import replace
 from datetime import timedelta
 from pathlib import Path
 
-from docintel.pipeline import hash_of_code, longest_job, read_run_config
+from docintel.extraction.request import build_request
+from docintel.pipeline import (
+    hash_of_code,
+    longest_job,
+    most_contract_tokens,
+    read_run_config,
+)
 
 
 def test_the_longest_job_counts_every_attempt_timing_out_and_every_wait() -> None:
     """Four attempts of 300 s with waits of 10, 20 and 40 s, for each of two answers.
 
-    The second answer is the repair. A minute is left to store them.
+    The second answer is the repair. Each of three parts has both. A minute is
+    left to store them.
     """
     config, _ = read_run_config(Path("configs") / "pdfium-deepseek-flash.toml")
 
     one_answer = 4 * 300 + 10 + 20 + 40
-    assert longest_job(config) == timedelta(seconds=2 * one_answer + 60)
+    assert longest_job(config, 1) == timedelta(seconds=2 * one_answer + 60)
+    assert longest_job(config, 3) == timedelta(seconds=3 * 2 * one_answer + 60)
+
+
+def test_a_contract_gets_what_the_window_leaves_beside_the_prompt_and_the_answer() -> (
+    None
+):
+    """The prompt is counted as a request with no contract, at 2.5 bytes a token."""
+    config, _ = read_run_config(Path("configs") / "pdfium-deepseek-flash.toml")
+    small_window = replace(config, context_window=40_000)
+    empty_request = build_request(config.model, config.prompt_version, ())
+    prompt_tokens = len(json.dumps(empty_request).encode()) / 2.5
+
+    most = most_contract_tokens(small_window)
+
+    assert most == int(40_000 - prompt_tokens - 16_384)
+    # A smaller limit set for measuring wins; a larger one changes nothing.
+    assert most_contract_tokens(replace(small_window, max_contract_tokens=8000)) == 8000
+    larger = replace(small_window, max_contract_tokens=most + 1)
+    assert most_contract_tokens(larger) == most
 
 
 def write_package(folder: Path, line_ending: str) -> Path:

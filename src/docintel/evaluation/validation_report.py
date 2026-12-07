@@ -79,6 +79,10 @@ class ValidationReport:
     problems: list[tuple[str, str, str, int, int]]
     # How many contracts ended with each status.
     statuses: Counter[str]
+    # The contracts answered in parts, their parts in all, and the most in one.
+    split_contracts: int
+    split_parts: int
+    most_parts: int
     every_contract: Comparison
     # Only the contracts that had a repair, or None when none had.
     repaired_contracts: Comparison | None
@@ -99,6 +103,11 @@ def compute_validation(folder: Path) -> ValidationReport:
         statuses = database.execute(
             "SELECT contract, status FROM read_parquet($contracts)", contracts_file
         ).fetchall()
+        split = database.execute(
+            "SELECT count(*), coalesce(sum(parts), 0), coalesce(max(parts), 0)"
+            " FROM read_parquet($contracts) WHERE parts > 1",
+            contracts_file,
+        ).fetchone()
         repaired = database.execute(
             "SELECT contract FROM read_parquet($outputs) WHERE kind = 'repair'",
             outputs_file,
@@ -118,7 +127,7 @@ def compute_validation(folder: Path) -> ValidationReport:
             outputs_file,
         ).fetchone()
     # An aggregate without GROUP BY always gives one row.
-    assert repairs is not None
+    assert repairs is not None and split is not None
 
     with_repair = [contract for (contract,) in repaired]
     needs_review = []
@@ -134,6 +143,9 @@ def compute_validation(folder: Path) -> ValidationReport:
     return ValidationReport(
         problems=[(row[0], row[1], row[2], row[3], row[4]) for row in problems],
         statuses=Counter(status for _, status in statuses),
+        split_contracts=split[0],
+        split_parts=split[1],
+        most_parts=split[2],
         every_contract=compare(first, final),
         repaired_contracts=repaired_contracts,
         needs_review=score_group(only(final, needs_review)),
@@ -212,8 +224,22 @@ def status_lines(report: ValidationReport) -> list[str]:
         "",
         f"**Straight-through rate: {percent(passed / attempted)}%**. {passed} of"
         f" {attempted} contracts ended valid or repaired, and need no reviewer.",
+        "",
+        split_line(report),
     ]
     return lines
+
+
+def split_line(report: ValidationReport) -> str:
+    """Says how many contracts were too long for one request, and so split."""
+    if report.split_contracts == 0:
+        return "Every contract was sent whole, in one request."
+    return (
+        f"Split into parts, as too long for one request: {report.split_contracts}"
+        f" contracts, in {report.split_parts} parts, at most {report.most_parts} in"
+        " one. Each part was answered and checked on its own, and the merged record"
+        " checked again."
+    )
 
 
 def change_lines(report: ValidationReport) -> list[str]:

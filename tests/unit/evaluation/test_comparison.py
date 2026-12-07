@@ -40,6 +40,7 @@ def write_run(
                 status=status,
                 answered=True,
                 reason=None,
+                parts=1,
                 from_cache=True,
                 input_tokens=1000,
                 cached_input_tokens=0,

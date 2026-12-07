@@ -35,6 +35,7 @@ def write_run(
                 status=status,
                 answered=status != "failed",
                 reason=None,
+                parts=None if status == "failed" else 1,
                 from_cache=True,
                 input_tokens=1000,
                 cached_input_tokens=0,

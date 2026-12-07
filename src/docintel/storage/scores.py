@@ -46,9 +46,11 @@ class ExtractionRow:
     file_name: str
     status: str
     record: dict[str, Any] | None
-    # The record of the model's first answer: None when it did not load, or when
-    # the contract's calls all failed.
-    first_record: dict[str, Any] | None
+    # The record of the model's first answer for each part, in order: None for one
+    # that did not load, and none at all when the contract's calls all failed.
+    first_records: list[dict[str, Any] | None]
+    # How many parts the contract was answered in; None when it failed.
+    parts: int | None
     # Why there is no record: the failure, or the first problem of the last answer.
     reason: str | None
     model: str
@@ -135,11 +137,13 @@ def read_extractions(
     """
     rows = connection.execute(
         f"SELECT extractions.id, documents.id, {CONTRACT_NAME}, status, record,"
-        " (SELECT model_outputs.record FROM model_outputs"
+        " (SELECT coalesce(jsonb_agg(model_outputs.record ORDER BY part), '[]')"
+        "   FROM model_outputs"
         "   WHERE extraction_id = extractions.id AND kind = 'first'),"
+        " parts,"
         " coalesce(failure_reason, (SELECT message FROM validation_issues"
         "   WHERE extraction_id = extractions.id"
-        "   ORDER BY output_kind = 'repair' DESC, position LIMIT 1)),"
+        "   ORDER BY part, output_kind = 'repair' DESC, position LIMIT 1)),"
         " model, prompt_version, schema_version, from_cache, input_tokens,"
         " cached_input_tokens, output_tokens, cost_usd, coalesce(parse_seconds, 0),"
         " extract_seconds, total_seconds"
@@ -160,7 +164,7 @@ def read_outputs(
         " model_outputs.output_tokens, model_outputs.cost_usd, seconds"
         " FROM model_outputs JOIN extractions ON extractions.id = extraction_id"
         " JOIN documents ON documents.id = document_id"
-        f"{WITH_ORIGINALS} WHERE run_id = %s ORDER BY 1, kind",
+        f"{WITH_ORIGINALS} WHERE run_id = %s ORDER BY 1, part, kind",
         (run_id,),
     ).fetchall()
     return [
@@ -174,13 +178,19 @@ def read_problems(
 ) -> list[tuple[str, str, str, str, str | None, str]]:
     """Reads every problem found in a run, as the rows of its result file.
 
+    Those of a record merged from parts come last, as of the output kind "merged".
     Their messages are left out: they can quote the contract.
     """
     rows = connection.execute(
         f"SELECT {CONTRACT_NAME}, output_kind, layer, rule, field_name, severity"
-        " FROM validation_issues JOIN extractions ON extractions.id = extraction_id"
+        " FROM (SELECT extraction_id, part, output_kind, position, layer, rule,"
+        "   field_name, severity FROM validation_issues"
+        "  UNION ALL SELECT extraction_id, NULL, 'merged', position, layer, rule,"
+        "   field_name, severity FROM merged_record_issues) AS issues"
+        " JOIN extractions ON extractions.id = extraction_id"
         " JOIN documents ON documents.id = document_id"
-        f"{WITH_ORIGINALS} WHERE run_id = %s ORDER BY 1, output_kind, position",
+        f"{WITH_ORIGINALS} WHERE run_id = %s"
+        " ORDER BY 1, part NULLS LAST, output_kind, position",
         (run_id,),
     ).fetchall()
     return [(row[0], row[1], row[2], row[3], row[4], row[5]) for row in rows]

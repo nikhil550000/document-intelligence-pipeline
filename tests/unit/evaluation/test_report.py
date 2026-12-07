@@ -64,6 +64,7 @@ def contract_results(names: list[str]) -> list[ContractResult]:
                 status="failed" if number == 0 else "valid",
                 answered=number != 0,
                 reason="timed out on the last of 4 attempts" if number == 0 else None,
+                parts=None if number == 0 else 1,
                 from_cache=number % 2 == 0,
                 input_tokens=1000,
                 cached_input_tokens=200,

@@ -73,6 +73,7 @@ def test_the_first_run_applies_every_file_and_a_second_run_applies_none(
         "0011_scores_of_first_answers.sql",
         "0012_runs_parser_version.sql",
         "0013_documents_made_from.sql",
+        "0014_parts.sql",
     ]
     assert second_run == []
     assert table_names(database_url) >= FIRST_TABLES
@@ -160,6 +161,47 @@ def test_a_contract_stored_before_repairs_existed_has_its_answer_as_first_output
             "SELECT extraction_id, output_kind, rule FROM validation_issues"
         ).fetchall()
         assert problems == [(flagged, "first", "a_rule")]
+
+
+def test_a_contract_stored_before_parts_existed_was_sent_whole(
+    database_url: str, tmp_path: Path
+) -> None:
+    """Its answers and their problems are of part 1; a failed contract has no parts."""
+    apply_files_up_to(database_url, 11, tmp_path)
+    with psycopg.connect(database_url, autocommit=True) as connection:
+        flagged = add_old_extraction(connection, "1" * 64, "c" * 64, "needs_review")
+        connection.execute(
+            "INSERT INTO model_outputs (extraction_id, kind, request_sha256,"
+            " response_sha256, from_cache, input_tokens, cached_input_tokens,"
+            " output_tokens, cost_usd, seconds, passed)"
+            " VALUES (%s, 'first', %s, %s, false, 100, 20, 50, 0.01, 2, false)",
+            (flagged, "1" * 64, "c" * 64),
+        )
+        connection.execute(
+            "INSERT INTO validation_issues (extraction_id, output_kind, position,"
+            " layer, rule, message, severity)"
+            " VALUES (%s, 'first', 0, 'grounding', 'a_rule', 'a', 'error')",
+            (flagged,),
+        )
+        failed = add_old_extraction(connection, "2" * 64, "d" * 64)
+        connection.execute(
+            "UPDATE extractions SET status = 'failed', record = NULL,"
+            " response_sha256 = NULL, failure_reason = 'timed out' WHERE id = %s",
+            (failed,),
+        )
+
+        apply_migrations(database_url, MIGRATIONS_FOLDER)
+
+        parts = connection.execute(
+            "SELECT id, parts FROM extractions ORDER BY id"
+        ).fetchall()
+        assert parts == [(flagged, 1), (failed, None)]
+        output = connection.execute("SELECT part, kind FROM model_outputs").fetchall()
+        assert output == [(1, "first")]
+        problems = connection.execute(
+            "SELECT part, output_kind, rule FROM validation_issues"
+        ).fetchall()
+        assert problems == [(1, "first", "a_rule")]
 
 
 def test_a_run_queued_before_parsers_had_versions_on_runs_gets_its_parsers(

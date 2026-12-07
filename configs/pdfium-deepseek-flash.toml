@@ -9,6 +9,11 @@ name = "accounts/fireworks/models/deepseek-v4p1-flash-1017"
 max_tokens = 16384
 # Off: with a schema the provider returns no thinking, and would bill it.
 reasoning_effort = "none"
+# The most tokens of one request, read from Fireworks' model list on 2026-12-07.
+context_window = 1048576
+# The fewest bytes of contract text one token held on dev, 2.77, measured
+# on 2026-12-07 from the provider's counts, rounded down to be safe.
+bytes_per_token = 2.5
 
 [retries]
 timeout_seconds = 300

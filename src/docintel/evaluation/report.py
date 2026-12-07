@@ -33,7 +33,7 @@ type ScoreRow = tuple[str, str, int, int, int, str | None]
 # A contract, first or repair, whether it passed the checks and came from the cache,
 # the tokens in, those of them cached, the tokens out, the cost and the seconds.
 type OutputRow = tuple[str, str, bool, bool, int, int, int, Decimal, float]
-# A contract, first or repair, the layer, the rule, the field and the severity.
+# A contract, first, repair or merged, the layer, the rule, the field and the severity.
 type ProblemRow = tuple[str, str, str, str, str | None, str]
 
 
@@ -46,6 +46,8 @@ class ContractResult:
     answered: bool
     # Why there is no record, or None when there is one.
     reason: str | None
+    # How many parts it was answered in: 1 when sent whole, None when it failed.
+    parts: int | None
     from_cache: bool
     input_tokens: int
     cached_input_tokens: int
@@ -114,6 +116,7 @@ def export_run(
                 result.status,
                 result.answered,
                 result.reason,
+                result.parts,
                 result.from_cache,
                 result.input_tokens,
                 result.cached_input_tokens,
@@ -179,6 +182,7 @@ CONTRACTS_COLUMNS = {
     "status": "VARCHAR",
     "answered": "BOOLEAN",
     "reason": "VARCHAR",
+    "parts": "INTEGER",
     "from_cache": "BOOLEAN",
     "input_tokens": "INTEGER",
     "cached_input_tokens": "INTEGER",

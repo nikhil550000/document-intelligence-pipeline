@@ -112,6 +112,15 @@ Every answer is checked in three layers:
 
 A record with an error is sent back to the model once. The repair goes on from the same conversation: the contract, the model's answer, and then the list of its errors, with a request for the whole record again. The repair is checked in the same way, and the contract ends with one of three statuses: `valid` (no error the first time), `repaired` (no error after the repair), or `needs_review` (still an error after it). Both answers are stored, each with its tokens, its cost and every problem found in it, and the repair's record is the one kept, unless it did not load into a record. A repair whose calls all fail leaves the first answer, for review. A warning, such as a contract that names one party, is noted and changes nothing. A repair is paid for and cached like any other call, so running the same configuration again repairs for free.
 
+A contract too long for one request is split, never cut. Each configuration states the model's context window, read from the provider's model list, and the fewest bytes of contract text one of its tokens held on `dev`, measured from the provider's own counts and rounded down (2.5 for each of the three models). A contract's tokens are its bytes divided by that figure, which counted no `dev` contract short; a part that still does not fit is refused by the provider, and fails with the reason. A request must hold the prompt, the contract and the longest answer allowed. `max_contract_tokens` in a configuration sets a smaller limit on the contract, to measure splitting on contracts that fit. A contract that fits is sent as before, so its request and its cached answer are unchanged. A longer one is cut where a section starts (`1.`, `12.3`, `(a)`, `Section 5`, `ARTICLE IV`, or a short line in capitals), and a section too long on its own at a blank line, then at a line end. The contract's opening, the text before its first numbered section with the title, the parties and the dates, is put in front of every part after the first. Each part is answered, checked against its own text and repaired as a whole contract is, and its quotes keep the contract's page numbers. The parts' records are then merged:
+
+- a clause is present when any part says so, with the quotes of every part that says so;
+- the parties are every name any part gives, a party counted once when the scorer would count it once (`The Acme Inc` and `Acme Inc.`);
+- a single value (the document's name, a date, a duration, the governing law) is the earliest part's that gives one, as a contract states its terms early and repeats or amends them later. When another part gives a different value, as when part 1 gives the effective date 2019-01-07 from the opening and part 3 gives 2019-02-01 from an amendment's signature page, a `parts_disagree` warning names the field;
+- a quote found in two parts is kept once.
+
+The merged record is checked again, its answers against each other and its quotes against the whole contract. An error there sends it to review, with no second repair, and so does a part whose answer did not load. A part whose calls all fail fails the contract, naming the part; the parts answered before it stay cached, so trying again pays only for the rest. Every record says how many parts it was made from, and each part's answers are stored with their part number. The `direct` configuration is not split: pictures have no sections to cut at.
+
 A run's traces carry no text from the contracts or the answers, only ids, sizes, times, tokens and cost. `--trace-contract-text` adds the request sent to the model, with the contract's text, and the model's answer; the run's row records the choice, so it is known what was sent to the tracing tool. CUAD is public, so this is safe for its runs, not for a client's contracts.
 
 ### Report a run
@@ -126,6 +135,7 @@ Every report has a section on validation, which measures what the checks and the
 
 - the problems found in the first answers, by layer and rule, with the warnings apart;
 - how many contracts ended valid, repaired, for review or failed, and the straight-through rate: the share that ended valid or repaired, and need no reviewer;
+- how many contracts were split into parts, and into how many;
 - the scores of the first answers next to those of the final ones, with the change and its 95% interval, over every contract and over those with a repair;
 - the scores of the records that need review next to the others'. If they are not clearly worse, the flag sends reviewers to the wrong records, and the report says so;
 - what the repairs took: calls, tokens, cost and time.
