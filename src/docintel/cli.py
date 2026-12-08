@@ -19,6 +19,7 @@ from opentelemetry import trace
 
 from docintel.config import Settings
 from docintel.domain.fields import ALL_FIELDS, NON_CLAUSE_FIELDS
+from docintel.evaluation.agreement import RunTotals, compare_records, write_agreement
 from docintel.evaluation.cascade import combine, write_cascades
 from docintel.evaluation.comparison import decide, read_run_result, write_comparison
 from docintel.evaluation.contracts import LEFT_OUT, PDF_FOLDER, find_contract_pdfs
@@ -68,6 +69,7 @@ from docintel.parsing.parsers import parser_version
 from docintel.parsing.scanned_copy import SETTINGS, make_scanned_copy
 from docintel.pipeline import (
     PACKAGE_FOLDER,
+    count_parts,
     hash_of_code,
     read_run_config,
     store_contract,
@@ -78,6 +80,7 @@ from docintel.storage.migrations import MIGRATIONS_FOLDER, apply_migrations
 from docintel.storage.objects import make_s3_client
 from docintel.storage.runs import add_run, find_stored_text, resume_run
 from docintel.storage.scores import (
+    ExtractionRow,
     read_extractions,
     read_gold_values,
     read_outputs,
@@ -362,6 +365,46 @@ def scan(
         f"Stored {len(pdfs_by_row) - stored_before} copies, {pages:,} pages. PDFium"
         f" reads text on {pages_with_text} of them. {stored_before} were stored"
         f" before. Their list is {contracts}{SCANNED}."
+    )
+
+
+@data_app.command("long")
+def long_contracts(
+    config_path: Path,
+    contracts: str = typer.Option(help="The list whose contracts are looked at."),
+    name: str = typer.Option(help="The new list's name, written to configs/."),
+) -> None:
+    """Write the list of a list's contracts that a configuration answers in parts."""
+    settings = Settings()
+    config, _ = read_run_config(config_path)
+    pdfs_by_row = contract_pdfs(contracts)
+    parser = text_parser(config.parser)
+    version = installed_parser_version(parser)
+    s3_client = make_s3_client(settings)
+    long_rows = []
+    parts = 0
+    database_url = settings.database_url.get_secret_value()
+    with psycopg.connect(database_url, autocommit=True) as connection:
+        for row_name, pdf_path in pdfs_by_row.items():
+            stored = find_stored_text(connection, pdf_path.name, parser, version)
+            if stored is None:
+                typer.echo(
+                    f"{pdf_path.name} has no text from {version}. Run: docintel"
+                    f" data store --parser {parser} --contracts {contracts}"
+                )
+                raise typer.Exit(code=1)
+            contract_parts = count_parts(s3_client, settings.s3_bucket, config, stored)
+            if contract_parts > 1:
+                long_rows.append(row_name)
+                parts += contract_parts
+
+    text = "\n".join(long_rows) + "\n"
+    # The file is committed, so line endings must not depend on the machine.
+    (CONFIG_FOLDER / f"{name}.txt").write_text(text, encoding="utf-8", newline="\n")
+    typer.echo(
+        f"{len(long_rows)} of the {len(pdfs_by_row)} {contracts} contracts are"
+        f" answered in parts by {config_path.stem}, {parts} parts in all."
+        f" Their list is {name}."
     )
 
 
@@ -761,6 +804,83 @@ def cascade(
     write_cascades(folder, f"{name}: cascades", cascades)
     typer.echo((folder / "cascade.md").read_text(encoding="utf-8"))
     typer.echo(f"Written to {folder}.")
+
+
+@app.command("agreement")
+def agreement(
+    whole_run_id: str,
+    split_run_id: str,
+    name: str = typer.Option(help="The comparison's name, and its folder in reports/."),
+) -> None:
+    """Compare the records a run merged from parts with another run's whole records."""
+    whole_name = report_folder(whole_run_id).name
+    split_name = report_folder(split_run_id).name
+    settings = Settings()
+    database_url = settings.database_url.get_secret_value()
+    with psycopg.connect(database_url, autocommit=True) as connection:
+        whole_by_contract = {}
+        for extraction in read_extractions(connection, UUID(whole_run_id)):
+            whole_by_contract[extraction.file_name] = extraction
+        split_extractions = read_extractions(connection, UUID(split_run_id))
+        problems = read_problems(connection, UUID(split_run_id))
+
+    pairs = []
+    whole_compared = []
+    split_compared = []
+    for extraction in split_extractions:
+        whole = whole_by_contract.get(extraction.file_name)
+        # A contract either run has no record of has nothing to compare.
+        if whole is None or whole.record is None or extraction.record is None:
+            continue
+        pairs.append((whole.record, extraction.record))
+        whole_compared.append(whole)
+        split_compared.append(extraction)
+    if not pairs:
+        typer.echo("No contract has a record in both runs.")
+        raise typer.Exit(code=1)
+
+    compared_names = {extraction.file_name for extraction in split_compared}
+    warnings: Counter[str] = Counter()
+    for contract, _, _, rule, field_name, _ in problems:
+        if rule == "parts_disagree" and contract in compared_names:
+            warnings[str(field_name)] += 1
+    totals = [
+        run_totals(whole_name, whole_compared),
+        run_totals(split_name, split_compared),
+    ]
+    folder = REPORTS_FOLDER / name
+    write_agreement(
+        folder,
+        f"{name}: merged records against whole ones",
+        compare_records(pairs),
+        warnings,
+        totals,
+    )
+    typer.echo((folder / "agreement.md").read_text(encoding="utf-8"))
+    typer.echo(f"Written to {folder}.")
+
+
+def run_totals(name: str, extractions: list[ExtractionRow]) -> RunTotals:
+    """Adds up the requests, tokens and cost of a run's contracts."""
+    parts = 0
+    input_tokens = 0
+    output_tokens = 0
+    cost_usd = Decimal(0)
+    for extraction in extractions:
+        # Only a failed contract has no count of parts, and it has no record.
+        assert extraction.parts is not None
+        parts += extraction.parts
+        input_tokens += extraction.input_tokens
+        output_tokens += extraction.output_tokens
+        cost_usd += extraction.cost_usd
+    return RunTotals(
+        name=name,
+        contracts=len(extractions),
+        parts=parts,
+        input_tokens=input_tokens,
+        output_tokens=output_tokens,
+        cost_usd=cost_usd,
+    )
 
 
 def report_folder(run_id: str) -> Path:
