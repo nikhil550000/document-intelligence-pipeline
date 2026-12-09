@@ -2,6 +2,30 @@
 
 A pipeline that turns contract PDFs into validated, structured JSON records. It is built for English commercial contracts in general, and its accuracy is measured field by field against the CUAD dataset. The project is a work in progress.
 
+## Results
+
+On CUAD's held-out `test` set, 410 contracts that were not looked at while the system was built, read by PDFium and answered by DeepSeek V4.1 Flash on Fireworks:
+
+| Measure | Result |
+|---|---|
+| Micro F1, all 41 fields | **83.1%** (95% interval 82.2 to 83.9) |
+| Precision / recall | 79.5% / 87.1% |
+| Macro F1, the mean of the 41 fields | 76.8% |
+| F1 by field type | text 89.8, parties 89.8, governing law 89.3, durations 87.6, dates 85.6, clauses 78.6 |
+| Records that passed every check, so no reviewer is needed | 98.3% |
+| Cost | $6.49 per 1,000 contracts at list price ($2.66 for the 410) |
+| Time | 6.0 s median per contract |
+
+Intervals come from drawing the contracts again 1,000 times. The scores compare each extracted value with CUAD's answer for that field (a date with a date, a party name with a party name), so they are not comparable with published CUAD results, which score the passages found. Passing every check means the record has the right form and each answer's quote is found in the contract; it does not mean the answer is right.
+
+What was compared on the `dev` set before the final run:
+
+- **Models** ([comparison](reports/e2-dev/comparison.md)): DeepSeek V4.1 Flash 84.0 F1 at $6.75 per 1,000 contracts, Kimi K3 83.7 at $84.53, GLM 5.3 80.7 at $31.68. DeepSeek and Kimi are not clearly different, so the cheaper one was chosen.
+- **Parsers** ([PDFs with text](reports/e1-clean/comparison.md), [scanned copies](reports/e1-scanned/comparison.md)): on PDFs with a text layer, PDFium 83.8 and Docling 83.6, PDFium at less than half the cost. On scanned-looking copies of the same 50 contracts, Docling 80.4 and pages sent as pictures 80.1, but the pictures left 31 of 50 contracts to a reviewer against Docling's 2. So the text layer is read by PDFium, and scans by Docling.
+- **Long contracts** ([comparison](reports/m8-split-dev/comparison.md), [field by field](reports/m8-split-dev/agreement.md)): with the request window set small on purpose, 70 contracts answered in 323 parts and merged scored 83.2 against 84.0 answered whole, not clearly different, at 1.52 times the cost.
+
+Where it is weak ([error analysis](reports/pdfium-deepseek-flash-test-01a24ea7-ab36-7218-81a1-bd8eba48f513/error_analysis.md)): price restrictions (17.0 F1) and volume restrictions (29.5) are the weakest fields. Of 50 false positives read by hand across the five weakest fields, 38 look like clauses CUAD left unmarked: the same kind it marks in other contracts. Precision on these fields is then understated, though that rests on one reader's judgement.
+
 ## Getting started
 
 ### Requirements
