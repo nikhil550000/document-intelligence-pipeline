@@ -85,7 +85,12 @@ from docintel.storage.clients import (
 from docintel.storage.jobs import add_jobs, read_ended_jobs
 from docintel.storage.migrations import MIGRATIONS_FOLDER, apply_migrations
 from docintel.storage.objects import make_s3_client
-from docintel.storage.runs import add_run, find_stored_text, resume_run
+from docintel.storage.runs import (
+    add_run,
+    close_service_run,
+    find_stored_text,
+    resume_run,
+)
 from docintel.storage.scores import (
     ExtractionRow,
     read_extractions,
@@ -110,6 +115,8 @@ SCANNED_FOLDER = DATA_FOLDER / "scanned"
 # A list name with this ending stands for the scanned copies of the list's contracts.
 SCANNED = "-scanned"
 CONFIG_FOLDER = Path("configs")
+# The contract list of the service run: what clients upload.
+UPLOADS = "uploads"
 REPORTS_FOLDER = Path("reports")
 
 app = typer.Typer(help="Extract structured records from contracts.")
@@ -123,6 +130,8 @@ client_app = typer.Typer(help="Manage the clients of the API.")
 app.add_typer(client_app, name="client")
 key_app = typer.Typer(help="Manage the keys clients call the API with.")
 app.add_typer(key_app, name="key")
+service_app = typer.Typer(help="Manage the run that answers uploads.")
+app.add_typer(service_app, name="service")
 
 
 def scanned_file_name(file_name: str) -> str:
@@ -653,6 +662,10 @@ def resume(
     database_url = settings.database_url.get_secret_value()
     with psycopg.connect(database_url, autocommit=True) as connection:
         resume_run(connection, UUID(run_id), Decimal(ceiling_usd))
+        run = read_run(connection, UUID(run_id))
+        if run is not None and run.open_service:
+            typer.echo(f"Service run {run_id} goes on, ceiling ${ceiling_usd}.")
+            return
         complete = follow_run(connection, UUID(run_id))
     if complete:
         typer.echo("")
@@ -690,8 +703,68 @@ def follow_run(connection: psycopg.Connection, run_id: UUID) -> bool:
     return run.status == "complete"
 
 
+@service_app.command("open")
+def service_open(
+    config_path: Path,
+    ceiling_usd: str = typer.Option(help="The most the run may spend, in dollars."),
+    trace_contract_text: bool = typer.Option(
+        False, help="Send each contract's text and the model's answer with its trace."
+    ),
+) -> None:
+    """Open the run that answers uploads, until it is closed."""
+    settings = Settings()
+    git_commit = committed_code()
+    code_sha256 = hash_of_code(PACKAGE_FOLDER, PRICES_PATH)
+    config, config_as_read = read_run_config(config_path)
+    ceiling = Decimal(ceiling_usd)
+    # Read here too, so that a model with no price fails before the run opens.
+    read_prices(PRICES_PATH, config.model.model)
+    version = installed_parser_version(text_parser(config.parser))
+
+    database_url = settings.database_url.get_secret_value()
+    with psycopg.connect(database_url, autocommit=True) as connection:
+        try:
+            run_id = add_run(
+                connection,
+                config_path.stem,
+                config_as_read,
+                version,
+                git_commit,
+                code_sha256,
+                UPLOADS,
+                ceiling,
+                trace_contract_text,
+                service=True,
+            )
+        except psycopg.errors.UniqueViolation as error:
+            typer.echo("A service run is open already. Close it first.")
+            raise typer.Exit(code=1) from error
+    typer.echo(
+        f"Service run {run_id} is open: uploads go into it, ceiling ${ceiling} for"
+        f" each worker. Workers built from this code ({code_sha256[:12]}) take its"
+        " jobs: docker compose up --detach --build worker scan-worker"
+    )
+
+
+@service_app.command("close")
+def service_close() -> None:
+    """Close the run that answers uploads; the uploads it holds are still answered."""
+    settings = Settings()
+    database_url = settings.database_url.get_secret_value()
+    with psycopg.connect(database_url, autocommit=True) as connection:
+        run_id = close_service_run(connection)
+    if run_id is None:
+        typer.echo("No service run is open.")
+        raise typer.Exit(code=1)
+    typer.echo(f"Closed service run {run_id}. It takes no more uploads.")
+
+
 @app.command("worker")
-def worker() -> None:
+def worker(
+    scans: bool = typer.Option(
+        False, help="Take only the uploads Docling reads. Needs Docling installed."
+    ),
+) -> None:
     """Take contracts from the job queue one at a time, until stopped."""
     settings = Settings()
     provider = make_tracer_provider(settings.phoenix_url, phoenix_api_key(settings))
@@ -720,6 +793,7 @@ def worker() -> None:
                 lambda base_url: make_sdk(settings, base_url),
                 code_sha256,
                 stop,
+                scans,
             )
     finally:
         # Sends the spans still waiting, also those of a worker that crashed.

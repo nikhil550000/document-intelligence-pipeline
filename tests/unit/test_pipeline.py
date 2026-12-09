@@ -9,6 +9,7 @@ from docintel.extraction.request import build_request
 from docintel.pipeline import (
     hash_of_code,
     longest_job,
+    longest_reading,
     most_contract_tokens,
     read_run_config,
 )
@@ -94,3 +95,9 @@ def test_the_hash_changes_with_the_price_list(tmp_path: Path) -> None:
     prices_of(package).write_bytes(b"[a]\n[b]\n")
 
     assert hash_of_code(package, prices_of(package)) != before
+
+
+def test_the_longest_reading_grows_with_the_pages_and_is_longer_for_docling() -> None:
+    """A minute for the PDF and the text, then a time for each page."""
+    assert longest_reading("pdfium", 10) == timedelta(seconds=10 + 60)
+    assert longest_reading("docling", 10) == timedelta(seconds=600 + 60)

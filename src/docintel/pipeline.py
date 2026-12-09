@@ -37,7 +37,7 @@ from docintel.extraction.request import (
     request_sha256,
 )
 from docintel.extraction.split import Part, split_contract
-from docintel.parsing import pdfium
+from docintel.parsing import docling, pdfium
 from docintel.parsing.parsed_text import ParsedText
 from docintel.parsing.parsers import PARSER_NAMES, parse_pdf, parser_version
 from docintel.storage.documents import (
@@ -234,6 +234,17 @@ def longest_job(config: RunConfig, parts: int) -> timedelta:
     # The text is parsed before the run. Reading it and storing the answers take
     # well under a second; a minute leaves room for a slow database.
     return timedelta(seconds=parts * 2 * seconds + 60)
+
+
+# The most seconds reading one page may take. Measured on this machine: Docling
+# at most 33 seconds a scanned page, PDFium a hundredth of a second. Each is
+# given about twice its slowest, and a minute to fetch the PDF and store the text.
+SECONDS_PER_PAGE = {pdfium.PARSER_NAME: 1, docling.PARSER_NAME: 60}
+
+
+def longest_reading(parser: str, pages: int) -> timedelta:
+    """The longest reading an upload may take, which its job's time limit counts."""
+    return timedelta(seconds=pages * SECONDS_PER_PAGE[parser] + 60)
 
 
 def most_contract_tokens(config: RunConfig) -> int:

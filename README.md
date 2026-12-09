@@ -112,6 +112,15 @@ docker compose up --detach --build worker
 
 This builds the image and starts two workers. A worker takes the oldest waiting contract from the job queue, a table in Postgres, works on it, and takes the next; two workers never take the same contract. Each works on one contract at a time, so the number of workers is the number of contracts sent to the model at once. While it works, a worker renews its hold on the contract every 30 seconds. If it dies, the contract is taken by another worker about two minutes later. A contract is given up after three attempts, waiting 1 and then 5 minutes between them. `docker compose stop worker` lets each worker finish the contract it holds before it exits. `docker compose logs worker` shows a line for each contract a worker ends: one JSON object with the time, the level, the outcome, the run, job, attempt and document ids, and the id of the contract's trace in Phoenix. No line holds any text from a contract or an answer. `uv run docintel worker` runs one worker outside Docker.
 
+Uploaded contracts are answered by the service run, opened with a configuration and a ceiling:
+
+```
+uv run docintel service open configs/pdfium-deepseek-flash.toml --ceiling-usd 1.00
+docker compose up --detach --build worker scan-worker
+```
+
+One service run is open at a time. It stays open while no upload waits, until `uv run docintel service close`; the uploads it holds are still answered after that. An upload is read in the worker that takes it, and the reading counts in that worker's time limit: by PDFium when PDFium finds text on at least half its pages, and otherwise by Docling, in `scan-worker`, which takes only those uploads. A scan then never holds a worker that answers text contracts, and Docling's models are loaded in that one worker alone. When the ceiling is reached, uploads wait until `docintel resume` raises it. RapidOCR's models are published only on modelscope.cn, which does not always answer, so `scan-worker` is built from a copy in `data/docling-models`, fetched once with `uv run --group docling docling-tools models download --output-dir data/docling-models rapidocr --rapidocr-backend-lang onnxruntime:en`; the build checks each file against the hash RapidOCR pins for it.
+
 ### Extract the records
 
 ```

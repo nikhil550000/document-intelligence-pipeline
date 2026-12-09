@@ -35,6 +35,8 @@ class RunRow:
     # Whether its traces carry the contracts' text and the model's answers.
     trace_contract_text: bool
     parser_version: str
+    # A service run not yet closed, which never ends by itself.
+    open_service: bool
 
 
 @dataclass(frozen=True)
@@ -119,7 +121,8 @@ def read_run(connection: psycopg.Connection[TupleRow], run_id: UUID) -> RunRow |
     row = connection.execute(
         "SELECT id, config_name, config, git_commit, contract_list,"
         " cost_ceiling_usd, status, stop_reason, started_at, finished_at,"
-        " trace_contract_text, parser_version FROM runs WHERE id = %s",
+        " trace_contract_text, parser_version, service AND closed_at IS NULL"
+        " FROM runs WHERE id = %s",
         (run_id,),
     ).fetchone()
     if row is None:

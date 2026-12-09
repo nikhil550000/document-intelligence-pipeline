@@ -20,6 +20,7 @@ from docintel.domain.record import (
     TextAnswer,
 )
 from docintel.domain.values import Perpetual
+from docintel.storage.jobs import complete_run_if_ended
 
 
 @dataclass(frozen=True)
@@ -134,12 +135,19 @@ def add_run(
     contract_list: str,
     cost_ceiling_usd: Decimal,
     trace_contract_text: bool,
+    service: bool = False,
 ) -> UUID:
-    """Writes the row of a run that is starting, and returns its id."""
+    """Writes the row of a run that is starting, and returns its id.
+
+    A `service` run answers uploads and stays open until it is closed.
+
+    Raises:
+        psycopg.errors.UniqueViolation: It is a service run, and one is open.
+    """
     row = connection.execute(
         "INSERT INTO runs (config_name, config, parser_version, git_commit,"
-        " code_sha256, contract_list, cost_ceiling_usd, trace_contract_text)"
-        " VALUES (%s, %s, %s, %s, %s, %s, %s, %s) RETURNING id",
+        " code_sha256, contract_list, cost_ceiling_usd, trace_contract_text,"
+        " service) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s) RETURNING id",
         (
             config_name,
             Jsonb(config),
@@ -149,6 +157,7 @@ def add_run(
             contract_list,
             cost_ceiling_usd,
             trace_contract_text,
+            service,
         ),
     ).fetchone()
     # INSERT ... RETURNING gives one row.
@@ -169,6 +178,24 @@ def finish_run(
         " WHERE id = %s",
         (status, stop_reason, run_id),
     )
+
+
+def close_service_run(connection: psycopg.Connection[TupleRow]) -> UUID | None:
+    """Closes the open service run, or returns None when none is open.
+
+    It takes no more uploads; the jobs it holds are still done, and it is
+    complete when the last of them ends.
+    """
+    with connection.transaction():
+        row = connection.execute(
+            "UPDATE runs SET closed_at = now()"
+            " WHERE service AND closed_at IS NULL RETURNING id"
+        ).fetchone()
+        if row is None:
+            return None
+        run_id: UUID = row[0]
+        complete_run_if_ended(connection, run_id)
+    return run_id
 
 
 def resume_run(

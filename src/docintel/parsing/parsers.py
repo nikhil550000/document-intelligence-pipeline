@@ -31,3 +31,28 @@ def parse_pdf(parser: str, pdf: bytes) -> ParsedText:
     if parser == docling.PARSER_NAME:
         return docling.parse_pdf(pdf)
     raise ValueError(f"no parser is named {parser}")
+
+
+def choose_parser(pdf: bytes) -> tuple[str, float]:
+    """Picks the parser for an upload: Docling when most pages have no text layer.
+
+    PDFium reads a text layer in a fraction of a second; Docling reads a scan by
+    OCR in seconds a page. A page with text counts when PDFium finds a letter on
+    it. Fewer than half such pages makes Docling read the PDF: a contract with
+    one scanned signature page in twelve is still read by PDFium.
+
+    Returns:
+        The parser's name, and the share of pages on which PDFium found text.
+
+    Raises:
+        pypdfium2.PdfiumError: The file does not open as a PDF of one page or more.
+    """
+    pages = pdfium.parse_pdf(pdf).pages
+    pages_with_text = 0
+    for page in pages:
+        if any(character.isalpha() for character in page):
+            pages_with_text += 1
+    share = pages_with_text / len(pages)
+    if share < 0.5:
+        return docling.PARSER_NAME, share
+    return pdfium.PARSER_NAME, share

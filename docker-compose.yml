@@ -81,7 +81,9 @@ services:
         condition: service_completed_successfully
 
   worker:
-    build: .
+    build:
+      context: .
+      target: worker
     env_file: .env
     environment:
       # Inside Compose the services are reached by their names and own ports.
@@ -101,6 +103,34 @@ services:
     # 43 minutes 20 seconds with the committed configuration, if every model
     # attempt times out, for the first answer and for its repair.
     stop_grace_period: 44m
+    restart: on-failure
+
+  # Takes only the uploads Docling reads, so a scan never holds a worker that
+  # answers text contracts, and Docling's models are loaded in this one alone.
+  scan-worker:
+    build:
+      context: .
+      target: scan-worker
+      # RapidOCR's models, which the image cannot always download. Fetch them
+      # once with: docling-tools models download --output-dir data/docling-models
+      # rapidocr --rapidocr-backend-lang onnxruntime:en
+      additional_contexts:
+        ocr-models: ./data/docling-models/RapidOcr
+    env_file: .env
+    environment:
+      DOCINTEL_DATABASE_URL: postgresql://${POSTGRES_USER}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB}
+      DOCINTEL_S3_ENDPOINT_URL: http://objectstore:8333
+      DOCINTEL_PHOENIX_URL: http://phoenix:6006
+    depends_on:
+      postgres:
+        condition: service_healthy
+      objectstore:
+        condition: service_healthy
+    deploy:
+      replicas: 1
+    # Up to 5 hours to read a 300-page scan at a minute a page, then the
+    # longest the model may take, as for `worker`.
+    stop_grace_period: 5h45m
     restart: on-failure
 
 volumes:

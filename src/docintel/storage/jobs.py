@@ -12,6 +12,7 @@ import psycopg
 from psycopg.rows import TupleRow
 
 from docintel.domain.record import SCHEMA_VERSION
+from docintel.parsing import docling
 
 # The waits before the second and the third attempt. They grow so that a
 # provider down for some minutes does not use up every waiting job's attempts.
@@ -32,26 +33,49 @@ class Job:
     run_id: UUID
     document_id: UUID
     attempt: int
+    # The parser that reads the document first, if its text is not read yet.
+    parser: str | None
+
+
+# A job's audit row names the client and what answers it. Selected from the
+# job's run and document, with the schema version as a parameter.
+AUDIT_DETAILS = (
+    "documents.client_id, runs.config -> 'model' ->> 'name',"
+    " runs.config ->> 'prompt_version', %s"
+)
 
 
 def add_jobs(
-    connection: psycopg.Connection[TupleRow], run_id: UUID, document_ids: list[UUID]
+    connection: psycopg.Connection[TupleRow],
+    run_id: UUID,
+    document_ids: list[UUID],
+    parser: str | None = None,
 ) -> None:
-    """Queues one job per document of a run, each with its audit row."""
+    """Queues one job per document of a run, each with its audit row.
+
+    `parser` reads each document in the worker; None when the text is read already.
+    """
     # One statement for every job and its audit row: on this machine every
     # statement costs a round trip, and a run has hundreds of contracts.
     connection.execute(
         "WITH added AS ("
-        " INSERT INTO jobs (run_id, document_id) SELECT %s, unnest(%s::uuid[])"
+        " INSERT INTO jobs (run_id, document_id, parser)"
+        " SELECT %s, unnest(%s::uuid[]), %s"
         " RETURNING id, run_id, document_id, attempt)"
-        " INSERT INTO audit_events (event, job_id, run_id, document_id, attempt)"
-        " SELECT 'queued', id, run_id, document_id, attempt FROM added",
-        (run_id, document_ids),
+        " INSERT INTO audit_events (event, job_id, run_id, document_id, attempt,"
+        " client_id, model, prompt_version, schema_version)"
+        f" SELECT 'queued', added.id, added.run_id, added.document_id, added.attempt,"
+        f" {AUDIT_DETAILS} FROM added JOIN runs ON runs.id = added.run_id"
+        " JOIN documents ON documents.id = added.document_id",
+        (run_id, document_ids, parser, SCHEMA_VERSION),
     )
 
 
 def claim_job(
-    connection: psycopg.Connection[TupleRow], lease: timedelta, code_sha256: str
+    connection: psycopg.Connection[TupleRow],
+    lease: timedelta,
+    code_sha256: str,
+    scans: bool = False,
 ) -> Job | None:
     """Takes the oldest job that is ready, or returns None when there is none.
 
@@ -61,21 +85,30 @@ def claim_job(
             it, the job is given up as abandoned.
         code_sha256: The hash of the worker's code. Only jobs of runs made from
             the same code are taken.
+        scans: True for a worker that has Docling: it takes only jobs that
+            Docling reads, and every other worker takes none of them.
     """
     with connection.transaction():
         # A row another worker is taking right now is skipped, not waited for.
         # A stopped run's jobs wait until its ceiling is raised.
         row = connection.execute(
-            "SELECT id, run_id, document_id, attempt FROM jobs"
+            "SELECT id, run_id, document_id, attempt, parser FROM jobs"
             " WHERE state = 'queued' AND available_at <= now()"
+            " AND (parser IS NOT DISTINCT FROM %s) = %s"
             " AND run_id IN (SELECT id FROM runs"
             " WHERE status = 'running' AND code_sha256 = %s)"
             " ORDER BY id LIMIT 1 FOR UPDATE SKIP LOCKED",
-            (code_sha256,),
+            (docling.PARSER_NAME, scans, code_sha256),
         ).fetchone()
         if row is None:
             return None
-        job = Job(id=row[0], run_id=row[1], document_id=row[2], attempt=row[3] + 1)
+        job = Job(
+            id=row[0],
+            run_id=row[1],
+            document_id=row[2],
+            attempt=row[3] + 1,
+            parser=row[4],
+        )
         connection.execute(
             "UPDATE jobs SET state = 'running', attempt = %s, taken_at = now(),"
             " taken_until = now() + %s WHERE id = %s",
@@ -166,13 +199,19 @@ def give_up_abandoned(connection: psycopg.Connection[TupleRow]) -> list[Job]:
         # In the order of their runs, so two workers giving up jobs of the same
         # runs lock those runs in the same order and never wait for each other.
         rows = connection.execute(
-            "SELECT id, run_id, document_id, attempt FROM jobs"
+            "SELECT id, run_id, document_id, attempt, parser FROM jobs"
             " WHERE state = 'running' AND taken_until < now()"
             " ORDER BY run_id FOR UPDATE SKIP LOCKED"
         ).fetchall()
         abandoned = []
         for row in rows:
-            job = Job(id=row[0], run_id=row[1], document_id=row[2], attempt=row[3])
+            job = Job(
+                id=row[0],
+                run_id=row[1],
+                document_id=row[2],
+                attempt=row[3],
+                parser=row[4],
+            )
             end_attempt(connection, job, ABANDONED)
             abandoned.append(job)
     return abandoned
@@ -236,13 +275,17 @@ def end_attempt(
 def complete_run_if_ended(
     connection: psycopg.Connection[TupleRow], run_id: UUID
 ) -> None:
-    """Marks the run complete when none of its jobs is waiting or running."""
+    """Marks the run complete when none of its jobs is waiting or running.
+
+    An open service run is never complete: more uploads may come.
+    """
     # Locked before looking, so that two workers ending a run's last two jobs at
     # once do not each still see the other's job running, and both pass.
     connection.execute("SELECT 1 FROM runs WHERE id = %s FOR UPDATE", (run_id,))
     connection.execute(
         "UPDATE runs SET status = 'complete', finished_at = now()"
-        " WHERE id = %s AND status = 'running' AND NOT EXISTS ("
+        " WHERE id = %s AND status = 'running'"
+        " AND NOT (service AND closed_at IS NULL) AND NOT EXISTS ("
         " SELECT 1 FROM jobs WHERE run_id = %s AND state IN ('queued', 'running'))",
         (run_id, run_id),
     )
@@ -272,7 +315,19 @@ def add_event(
 ) -> None:
     """Writes the audit row of a change to a job's state."""
     connection.execute(
-        "INSERT INTO audit_events (event, job_id, run_id, document_id, attempt, reason)"
-        " VALUES (%s, %s, %s, %s, %s, %s)",
-        (event, job.id, job.run_id, job.document_id, job.attempt, reason),
+        "INSERT INTO audit_events (event, job_id, run_id, document_id, attempt,"
+        " reason, client_id, model, prompt_version, schema_version)"
+        f" SELECT %s, %s, %s, %s, %s, %s, {AUDIT_DETAILS}"
+        " FROM runs, documents WHERE runs.id = %s AND documents.id = %s",
+        (
+            event,
+            job.id,
+            job.run_id,
+            job.document_id,
+            job.attempt,
+            reason,
+            SCHEMA_VERSION,
+            job.run_id,
+            job.document_id,
+        ),
     )

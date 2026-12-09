@@ -75,6 +75,7 @@ def test_the_first_run_applies_every_file_and_a_second_run_applies_none(
         "0013_documents_made_from.sql",
         "0014_parts.sql",
         "0015_clients.sql",
+        "0016_service.sql",
     ]
     assert second_run == []
     assert table_names(database_url) >= FIRST_TABLES

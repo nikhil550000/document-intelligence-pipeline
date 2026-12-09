@@ -27,3 +27,9 @@ def parse_pdf(pdf: bytes) -> ParsedText:
         parser_version=PARSER_VERSION,
         seconds=time.perf_counter() - start,
     )
+
+
+def count_pages(pdf: bytes) -> int:
+    """Returns how many pages the PDF has, without reading their text."""
+    with pypdfium2.PdfDocument(pdf) as document:
+        return len(document)
