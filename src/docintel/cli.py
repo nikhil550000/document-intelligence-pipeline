@@ -75,6 +75,13 @@ from docintel.pipeline import (
     store_contract,
     text_parser,
 )
+from docintel.storage.clients import (
+    add_client,
+    create_key,
+    list_keys,
+    read_client_id,
+    revoke_key,
+)
 from docintel.storage.jobs import add_jobs, read_ended_jobs
 from docintel.storage.migrations import MIGRATIONS_FOLDER, apply_migrations
 from docintel.storage.objects import make_s3_client
@@ -112,6 +119,10 @@ database_app = typer.Typer(help="Manage the database.")
 app.add_typer(database_app, name="db")
 phoenix_app = typer.Typer(help="Manage Phoenix, where the traces go.")
 app.add_typer(phoenix_app, name="phoenix")
+client_app = typer.Typer(help="Manage the clients of the API.")
+app.add_typer(client_app, name="client")
+key_app = typer.Typer(help="Manage the keys clients call the API with.")
+app.add_typer(key_app, name="key")
 
 
 def scanned_file_name(file_name: str) -> str:
@@ -460,6 +471,87 @@ def migrate() -> None:
         typer.echo("Nothing to apply: the database is up to date.")
     for file_name in applied:
         typer.echo(f"Applied {file_name}.")
+
+
+@client_app.command("add")
+def client_add(
+    name: str,
+    requests_per_minute: int = typer.Option(
+        60, min=1, help="Requests the client may make in a minute."
+    ),
+    uploads_per_day: int = typer.Option(
+        100, min=1, help="Contracts the client may upload in a day."
+    ),
+) -> None:
+    """Add a client of the API, with its limits."""
+    settings = Settings()
+    database_url = settings.database_url.get_secret_value()
+    with psycopg.connect(database_url, autocommit=True) as connection:
+        try:
+            add_client(connection, name, requests_per_minute, uploads_per_day)
+        except psycopg.errors.UniqueViolation as error:
+            typer.echo(f"A client named {name} exists already.")
+            raise typer.Exit(code=1) from error
+    typer.echo(
+        f"Added {name}: {requests_per_minute} requests a minute,"
+        f" {uploads_per_day} uploads a day. Make its key with: docintel key create"
+        f" {name}"
+    )
+
+
+def client_id_or_exit(connection: psycopg.Connection, name: str) -> UUID:
+    """Returns the id of the client with this name.
+
+    Raises:
+        typer.Exit: There is no such client.
+    """
+    client_id = read_client_id(connection, name)
+    if client_id is None:
+        typer.echo(f"No client is named {name}.")
+        raise typer.Exit(code=1)
+    return client_id
+
+
+@key_app.command("create")
+def key_create(client: str) -> None:
+    """Make a key for a client, and print it once."""
+    settings = Settings()
+    database_url = settings.database_url.get_secret_value()
+    with psycopg.connect(database_url, autocommit=True) as connection:
+        key = create_key(connection, client_id_or_exit(connection, client))
+    typer.echo(key)
+    typer.echo("Keep it now: only its hash is stored, so it cannot be shown again.")
+
+
+@key_app.command("revoke")
+def key_revoke(key_id: str) -> None:
+    """Revoke a key by its id, the part between the first two underscores."""
+    settings = Settings()
+    database_url = settings.database_url.get_secret_value()
+    with psycopg.connect(database_url, autocommit=True) as connection:
+        revoked = revoke_key(connection, key_id)
+    if not revoked:
+        typer.echo(f"No key in use has the id {key_id}.")
+        raise typer.Exit(code=1)
+    typer.echo(f"Revoked {key_id}.")
+
+
+@key_app.command("list")
+def key_list(client: str) -> None:
+    """List a client's keys: their ids and dates, never the secret."""
+    settings = Settings()
+    database_url = settings.database_url.get_secret_value()
+    with psycopg.connect(database_url, autocommit=True) as connection:
+        keys = list_keys(connection, client_id_or_exit(connection, client))
+    if not keys:
+        typer.echo(f"{client} has no keys.")
+    for key in keys:
+        created = f"{key.created_at.astimezone(UTC):%Y-%m-%d %H:%M} UTC"
+        if key.revoked_at is None:
+            state = "in use"
+        else:
+            state = f"revoked {key.revoked_at.astimezone(UTC):%Y-%m-%d %H:%M} UTC"
+        typer.echo(f"{key.id}  created {created}  {state}")
 
 
 def committed_code() -> str:

@@ -94,11 +94,11 @@ def find_stored_text(
     parser: str,
     parser_version: str,
 ) -> StoredText | None:
-    """Finds the document with this PDF file name, and its text from this parser."""
+    """Finds CUAD's document with this PDF file name, and its text from this parser."""
     row = connection.execute(
         "SELECT documents.id, parsed_texts.text_sha256, parsed_texts.parse_seconds"
         " FROM documents JOIN parsed_texts ON parsed_texts.document_id = documents.id"
-        " WHERE documents.file_name = %s"
+        " WHERE documents.file_name = %s AND documents.client_id IS NULL"
         " AND parsed_texts.parser = %s AND parsed_texts.parser_version = %s",
         (file_name, parser, parser_version),
     ).fetchone()

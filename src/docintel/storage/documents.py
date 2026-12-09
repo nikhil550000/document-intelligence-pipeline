@@ -12,11 +12,11 @@ def has_parsed_text(
     parser: str,
     parser_version: str,
 ) -> bool:
-    """Says whether this version of the parser has read the PDF with this hash."""
+    """Says whether this version of the parser has read CUAD's PDF with this hash."""
     row = connection.execute(
         "SELECT 1 FROM parsed_texts"
         " JOIN documents ON documents.id = parsed_texts.document_id"
-        " WHERE documents.sha256 = %s"
+        " WHERE documents.sha256 = %s AND documents.client_id IS NULL"
         " AND parsed_texts.parser = %s AND parsed_texts.parser_version = %s",
         (sha256, parser, parser_version),
     ).fetchone()
@@ -30,17 +30,17 @@ def add_document(
     byte_size: int,
     made_from: UUID | None = None,
 ) -> UUID:
-    """Writes a row for the PDF unless it has one, and returns the row's id.
+    """Writes a row for CUAD's PDF unless it has one, and returns the row's id.
 
     `made_from` is the document a scanned-looking copy was drawn from.
     """
     connection.execute(
         "INSERT INTO documents (sha256, file_name, byte_size, made_from)"
-        " VALUES (%s, %s, %s, %s) ON CONFLICT (sha256) DO NOTHING",
+        " VALUES (%s, %s, %s, %s) ON CONFLICT (sha256, client_id) DO NOTHING",
         (sha256, file_name, byte_size, made_from),
     )
     row = connection.execute(
-        "SELECT id FROM documents WHERE sha256 = %s", (sha256,)
+        "SELECT id FROM documents WHERE sha256 = %s AND client_id IS NULL", (sha256,)
     ).fetchone()
     # Written just above, or there already.
     assert row is not None
