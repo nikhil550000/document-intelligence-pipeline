@@ -5,6 +5,7 @@ import logging
 import uuid
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
+from datetime import timedelta
 from typing import TYPE_CHECKING, Any
 
 import httpx2
@@ -13,11 +14,20 @@ import pytest
 import redis
 from fastapi.testclient import TestClient
 from pydantic import SecretStr
-from worker_runs import FakeProvider, open_service_run, response, work_until_jobs_end
+from worker_runs import (
+    CODE,
+    FakeProvider,
+    open_service_run,
+    response,
+    work_until_jobs_end,
+)
 
 from docintel.api.app import make_app
 from docintel.config import Settings
+from docintel.parsing.pdfium import PARSER_NAME
+from docintel.pipeline import store_contract
 from docintel.storage.clients import add_client, create_key, revoke_key
+from docintel.storage.jobs import claim_job, mark_succeeded
 from docintel.storage.runs import close_service_run
 from docintel.telemetry import JsonFormatter
 
@@ -492,3 +502,294 @@ def test_each_request_is_logged_as_json_without_contract_text(
     assert line["client_id"]
     assert "Zephyrcorp" not in lines[0]
     assert "secret" not in lines[0]
+
+
+def answered_upload(
+    api: TestClient,
+    connection: psycopg.Connection,
+    database_url: str,
+    s3_client: "S3Client",
+    bucket: str,
+    headers: Headers,
+    pdf: bytes,
+    record: dict[str, Any],
+) -> str:
+    """Uploads a PDF, lets a worker answer it with the record, and returns its id."""
+    document_id: str = upload(api, headers, pdf).json()["id"]
+    provider = FakeProvider(lambda request: response(json.dumps(record)))
+    work_until_jobs_end(connection, database_url, s3_client, bucket, provider)
+    return document_id
+
+
+def correct(
+    api: TestClient, headers: Headers, document_id: str, field_name: str, value: Any
+) -> httpx2.Response:
+    """Sends a reviewer's value for one field."""
+    return api.patch(
+        f"/v1/documents/{document_id}/fields/{field_name}",
+        headers=headers,
+        json={"value": value},
+    )
+
+
+def test_a_correction_of_each_field_type_is_shown_and_the_answer_kept(
+    api: TestClient,
+    connection: psycopg.Connection,
+    database_url: str,
+    s3_client: "S3Client",
+    bucket: str,
+    empty_record: dict[str, Any],
+    pdf_of_pages: Callable[[list[str]], bytes],
+) -> None:
+    """The record shows each value and names the field; the model's stays apart."""
+    open_service_run(connection)
+    firm_a = headers_of(connection, "firm-a")
+    document_id = answered_upload(
+        api,
+        connection,
+        database_url,
+        s3_client,
+        bucket,
+        firm_a,
+        pdf_of_pages(["Zephyrcorp"]),
+        empty_record,
+    )
+    values = {
+        "governing_law": "Delaware",
+        "parties": ["Zephyrcorp Inc."],
+        "agreement_date": "2024-01-31",
+        "expiration_date": "perpetual",
+        "renewal_term": {"amount": 1, "unit": "years"},
+        "non_compete": True,
+    }
+
+    for field_name, value in values.items():
+        corrected = correct(api, firm_a, document_id, field_name, value)
+        assert corrected.status_code == 200
+
+    document = api.get(f"/v1/documents/{document_id}", headers=firm_a).json()
+    assert document["record"]["governing_law"]["value"] == "Delaware"
+    assert document["record"]["parties"]["names"] == ["Zephyrcorp Inc."]
+    assert document["record"]["expiration_date"]["value"] == "perpetual"
+    assert document["record"]["renewal_term"]["value"] == {"amount": 1, "unit": "years"}
+    assert document["record"]["non_compete"]["present"] is True
+    assert sorted(document["corrected"]) == sorted(values)
+    assert document["status"] == "valid"
+    rows = connection.execute(
+        "SELECT field_name, model_value, corrected_value FROM corrections"
+        " WHERE field_name IN ('non_compete', 'expiration_date') ORDER BY field_name"
+    ).fetchall()
+    assert rows == [
+        ("expiration_date", None, "perpetual"),
+        ("non_compete", False, True),
+    ]
+    audit = connection.execute(
+        "SELECT field_name FROM audit_events WHERE event = 'corrected' ORDER BY id"
+    ).fetchall()
+    assert [row[0] for row in audit] == list(values)
+
+    again = correct(api, firm_a, document_id, "governing_law", "New York")
+    assert again.json()["record"]["governing_law"]["value"] == "New York"
+
+
+def test_a_correction_that_cannot_be_stored_stores_nothing(
+    api: TestClient,
+    connection: psycopg.Connection,
+    database_url: str,
+    s3_client: "S3Client",
+    bucket: str,
+    empty_record: dict[str, Any],
+    pdf_of_pages: Callable[[list[str]], bytes],
+) -> None:
+    """Nothing is stored for any of them.
+
+    A wrong type is 422, an unknown field or another client's document 404,
+    and a document not answered yet 409.
+    """
+    open_service_run(connection)
+    firm_a = headers_of(connection, "firm-a")
+    firm_b = headers_of(connection, "firm-b")
+    waiting = upload(api, firm_a, pdf_of_pages(["Quillworks"])).json()["id"]
+    not_answered = correct(api, firm_a, waiting, "non_compete", True)
+    document_id = answered_upload(
+        api,
+        connection,
+        database_url,
+        s3_client,
+        bucket,
+        firm_a,
+        pdf_of_pages(["Zephyrcorp"]),
+        empty_record,
+    )
+
+    wrong_type = correct(api, firm_a, document_id, "agreement_date", "31/01/2024")
+    unknown_field = correct(api, firm_a, document_id, "colour", "red")
+    other_client = correct(api, firm_b, document_id, "non_compete", True)
+    no_value = api.patch(
+        f"/v1/documents/{document_id}/fields/non_compete", headers=firm_a, json={}
+    )
+
+    assert not_answered.status_code == 409
+    assert wrong_type.status_code == 422
+    assert "agreement_date" in wrong_type.json()["detail"]
+    assert unknown_field.status_code == 404
+    assert other_client.status_code == 404
+    assert no_value.status_code == 422
+    assert count_rows(connection, "corrections") == 0
+    corrected = connection.execute(
+        "SELECT count(*) FROM audit_events WHERE event = 'corrected'"
+    ).fetchone()
+    assert corrected == (0,)
+
+
+def test_a_record_is_reviewed_once_each_flagged_field_is_corrected_or_confirmed(
+    api: TestClient,
+    connection: psycopg.Connection,
+    database_url: str,
+    s3_client: "S3Client",
+    bucket: str,
+    empty_record: dict[str, Any],
+    pdf_of_pages: Callable[[list[str]], bytes],
+) -> None:
+    """Two flagged fields: after one correction it still needs review."""
+    open_service_run(connection)
+    firm_a = headers_of(connection, "firm-a")
+    for clause in ["non_compete", "exclusivity"]:
+        empty_record[clause] = {
+            "evidence": [{"text": "Nothing like this is in the contract"}],
+            "present": True,
+        }
+    document_id = answered_upload(
+        api,
+        connection,
+        database_url,
+        s3_client,
+        bucket,
+        firm_a,
+        pdf_of_pages(["Zephyrcorp"]),
+        empty_record,
+    )
+    flagged = api.get(f"/v1/documents/{document_id}", headers=firm_a).json()
+    assert {flag["field"] for flag in flagged["flagged"]} == {
+        "non_compete",
+        "exclusivity",
+    }
+
+    after_one = correct(api, firm_a, document_id, "non_compete", False)
+    # The model's own value confirms the field.
+    after_both = correct(api, firm_a, document_id, "exclusivity", True)
+
+    assert after_one.json()["status"] == "needs_review"
+    assert after_both.json()["status"] == "reviewed"
+    listed = api.get("/v1/documents", headers=firm_a).json()["documents"]
+    assert listed[0]["status"] == "reviewed"
+    stored = connection.execute("SELECT status FROM extractions").fetchone()
+    assert stored == ("needs_review",)
+
+
+def test_a_document_whose_job_runs_cannot_be_deleted(
+    api: TestClient,
+    connection: psycopg.Connection,
+    pdf_of_pages: Callable[[list[str]], bytes],
+) -> None:
+    """409 while a worker holds it; once it is done, it can be."""
+    open_service_run(connection)
+    firm_a = headers_of(connection, "firm-a")
+    document_id = upload(api, firm_a, pdf_of_pages(["Zephyrcorp"])).json()["id"]
+    job = claim_job(connection, timedelta(hours=1), CODE)
+    assert job is not None
+
+    refused = api.delete(f"/v1/documents/{document_id}", headers=firm_a)
+    mark_succeeded(connection, job)
+    deleted = api.delete(f"/v1/documents/{document_id}", headers=firm_a)
+
+    assert refused.status_code == 409
+    assert deleted.status_code == 204
+
+
+def test_a_deletion_leaves_only_its_audit_rows(
+    api: TestClient,
+    connection: psycopg.Connection,
+    database_url: str,
+    s3_client: "S3Client",
+    bucket: str,
+    empty_record: dict[str, Any],
+    pdf_of_pages: Callable[[list[str]], bytes],
+) -> None:
+    """Every row and every stored file made from it goes; another client gets 404."""
+    open_service_run(connection)
+    firm_a = headers_of(connection, "firm-a")
+    document_id = answered_upload(
+        api,
+        connection,
+        database_url,
+        s3_client,
+        bucket,
+        firm_a,
+        pdf_of_pages(["Zephyrcorp"]),
+        empty_record,
+    )
+    correct(api, firm_a, document_id, "non_compete", True)
+    other_client = api.delete(
+        f"/v1/documents/{document_id}", headers=headers_of(connection, "firm-b")
+    )
+    assert other_client.status_code == 404
+
+    deleted = api.delete(f"/v1/documents/{document_id}", headers=firm_a)
+
+    assert deleted.status_code == 204
+    for table in [
+        "documents",
+        "jobs",
+        "parsed_texts",
+        "extractions",
+        "field_values",
+        "model_outputs",
+        "validation_issues",
+        "corrections",
+        "cached_responses",
+    ]:
+        assert count_rows(connection, table) == 0, table
+    assert s3_client.list_objects_v2(Bucket=bucket)["KeyCount"] == 0
+    events = connection.execute(
+        "SELECT event FROM audit_events WHERE document_id = %s ORDER BY id",
+        (document_id,),
+    ).fetchall()
+    assert [row[0] for row in events] == [
+        "queued",
+        "started",
+        "succeeded",
+        "corrected",
+        "deleted",
+    ]
+    gone = api.get(f"/v1/documents/{document_id}", headers=firm_a)
+    assert gone.status_code == 404
+    assert api.delete(f"/v1/documents/{document_id}", headers=firm_a).status_code == 404
+
+
+def test_a_deletion_keeps_what_another_document_of_the_same_file_uses(
+    api: TestClient,
+    connection: psycopg.Connection,
+    database_url: str,
+    s3_client: "S3Client",
+    bucket: str,
+    empty_record: dict[str, Any],
+    pdf_of_pages: Callable[[list[str]], bytes],
+) -> None:
+    """A CUAD document of the same PDF keeps the file, its text and the cache."""
+    pdf = pdf_of_pages(["Zephyrcorp"])
+    store_contract(connection, s3_client, bucket, "cuad.pdf", pdf, PARSER_NAME)
+    open_service_run(connection)
+    firm_a = headers_of(connection, "firm-a")
+    document_id = answered_upload(
+        api, connection, database_url, s3_client, bucket, firm_a, pdf, empty_record
+    )
+    stored_before = s3_client.list_objects_v2(Bucket=bucket)["KeyCount"]
+
+    deleted = api.delete(f"/v1/documents/{document_id}", headers=firm_a)
+
+    assert deleted.status_code == 204
+    assert count_rows(connection, "documents") == 1
+    assert count_rows(connection, "cached_responses") == 1
+    assert count_rows(connection, "extractions") == 0
+    assert s3_client.list_objects_v2(Bucket=bucket)["KeyCount"] == stored_before

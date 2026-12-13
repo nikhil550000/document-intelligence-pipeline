@@ -1,6 +1,8 @@
 """The record extracted from one contract: an answer and its quotes for each field."""
 
+import json
 from datetime import date
+from typing import Any
 
 from pydantic import BaseModel, ConfigDict
 from pydantic.json_schema import SkipJsonSchema
@@ -118,3 +120,30 @@ class ContractRecord(RecordPart):
     insurance: ClauseAnswer
     covenant_not_to_sue: ClauseAnswer
     third_party_beneficiary: ClauseAnswer
+
+
+def answer_key(field_name: str) -> str:
+    """Names the key that holds a field's answer: present, names or value."""
+    answer_type = ContractRecord.model_fields[field_name].annotation
+    assert answer_type is not None
+    # Every answer type has its quotes and one key more.
+    keys: list[str] = list(answer_type.model_fields)
+    keys.remove("evidence")
+    return keys[0]
+
+
+def checked_value(field_name: str, value: Any) -> Any:
+    """Checks a value for one field as a record's own answer is checked.
+
+    Returns:
+        The value as a record holds it in JSON, such as "2024-01-31" for a date.
+
+    Raises:
+        pydantic.ValidationError: The value is not of the field's type.
+    """
+    answer_type = ContractRecord.model_fields[field_name].annotation
+    assert answer_type is not None
+    key = answer_key(field_name)
+    # From JSON, as the model's answer is read: a date is a string there.
+    answer = answer_type.model_validate_json(json.dumps({"evidence": [], key: value}))
+    return answer.model_dump(mode="json")[key]

@@ -14,6 +14,7 @@ import psycopg
 from psycopg.rows import TupleRow
 
 from docintel.domain.fields import CLAUSE_FIELD_NAMES
+from docintel.domain.record import answer_key
 from docintel.storage.jobs import add_jobs
 from docintel.storage.objects import put_object
 
@@ -27,6 +28,11 @@ WITH_NEWEST_JOB = (
     "  AS newest_job ON true"
     " LEFT JOIN extractions ON extractions.run_id = newest_job.run_id"
     "  AND extractions.document_id = documents.id"
+)
+# The record's status as a client sees it: reviewed once its review is done.
+SHOWN_STATUS = (
+    "CASE WHEN extractions.reviewed_at IS NOT NULL THEN 'reviewed'"
+    " ELSE extractions.status END"
 )
 
 
@@ -62,8 +68,10 @@ class Upload:
     state: str
     failure_reason: str | None
     status: str | None
+    # With each corrected field's newest correction in place of the model's answer.
     record: dict[str, Any] | None
     flagged: list[Flag]
+    corrected: list[str]
 
 
 @dataclass(frozen=True)
@@ -125,6 +133,7 @@ def add_upload(
         ).fetchone()
         # The client was found by its key in this request.
         assert limit is not None
+        lock_file(connection, sha256)
         stored = connection.execute(
             "SELECT id FROM documents WHERE sha256 = %s AND client_id = %s",
             (sha256, client_id),
@@ -150,6 +159,17 @@ def add_upload(
         document_id = row[0]
         add_jobs(connection, run_id, [document_id], parser)
     return document_id, True
+
+
+def lock_file(connection: psycopg.Connection[TupleRow], sha256: str) -> None:
+    """Holds the file's lock until the transaction ends.
+
+    Uploads and deletions of the same file take it, so a deletion never removes
+    a stored file that an upload is about to point a new document at.
+    """
+    connection.execute(
+        "SELECT pg_advisory_xact_lock(hashtextextended(%s, 0))", (sha256,)
+    )
 
 
 def has_job(
@@ -190,7 +210,7 @@ def read_upload(
     """Returns the client's document, or None when the client has no such document."""
     row = connection.execute(
         "SELECT documents.file_name, documents.created_at, newest_job.state,"
-        " newest_job.failure_reason, extractions.id, extractions.status,"
+        f" newest_job.failure_reason, extractions.id, {SHOWN_STATUS},"
         " extractions.record, extractions.parts"
         f" FROM documents{WITH_NEWEST_JOB}"
         " WHERE documents.id = %s AND documents.client_id = %s",
@@ -201,8 +221,12 @@ def read_upload(
     file_name, uploaded_at, state, failure_reason = row[0], row[1], row[2], row[3]
     extraction_id, status, record, parts = row[4], row[5], row[6], row[7]
     flagged = []
+    corrected = []
     if record is not None:
         flagged = read_flags(connection, extraction_id, parts)
+        for field_name, value in read_corrections(connection, extraction_id):
+            record[field_name][answer_key(field_name)] = value
+            corrected.append(field_name)
     return Upload(
         id=document_id,
         file_name=file_name,
@@ -212,7 +236,21 @@ def read_upload(
         status=status,
         record=record,
         flagged=flagged,
+        corrected=corrected,
     )
+
+
+def read_corrections(
+    connection: psycopg.Connection[TupleRow], extraction_id: int
+) -> list[tuple[str, Any]]:
+    """Returns each corrected field of a record with its newest value, by field name."""
+    # DISTINCT ON keeps the first row of each field in the order given: its newest.
+    rows = connection.execute(
+        "SELECT DISTINCT ON (field_name) field_name, corrected_value FROM corrections"
+        " WHERE extraction_id = %s ORDER BY field_name, id DESC",
+        (extraction_id,),
+    ).fetchall()
+    return [(row[0], row[1]) for row in rows]
 
 
 def read_flags(
@@ -290,7 +328,7 @@ def list_uploads(
     parameters.append(limit)
     rows = connection.execute(
         "SELECT documents.id, documents.file_name, documents.created_at,"
-        f" newest_job.state, extractions.status FROM documents{WITH_NEWEST_JOB}"
+        f" newest_job.state, {SHOWN_STATUS} FROM documents{WITH_NEWEST_JOB}"
         f" WHERE {' AND '.join(conditions)} ORDER BY documents.id DESC LIMIT %s",
         parameters,
     ).fetchall()

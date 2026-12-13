@@ -16,6 +16,7 @@ from docintel.domain.record import (
     ExpirationDateAnswer,
     PartiesAnswer,
     TextAnswer,
+    checked_value,
 )
 from docintel.domain.values import Duration, DurationUnit, Perpetual
 
@@ -130,3 +131,45 @@ def test_a_stored_quote_reads_back_with_its_page(
     read = ContractRecord.model_validate_json(json.dumps(empty_record))
 
     assert read.non_compete.evidence[0].page == page
+
+
+@pytest.mark.parametrize(
+    ("field_name", "value", "kept"),
+    [
+        ("document_name", "Supply Agreement", "Supply Agreement"),
+        ("governing_law", None, None),
+        ("parties", ["Acme Inc.", "Beta LLC"], ["Acme Inc.", "Beta LLC"]),
+        ("agreement_date", "2024-01-31", "2024-01-31"),
+        ("expiration_date", "perpetual", "perpetual"),
+        ("expiration_date", "2030-12-31", "2030-12-31"),
+        (
+            "renewal_term",
+            {"amount": 1, "unit": "years"},
+            {"amount": 1, "unit": "years"},
+        ),
+        ("non_compete", True, True),
+    ],
+)
+def test_a_correct_value_is_kept_as_a_record_holds_it(
+    field_name: str, value: Any, kept: Any
+) -> None:
+    """Each field type, in the form the record's JSON has."""
+    assert checked_value(field_name, value) == kept
+
+
+@pytest.mark.parametrize(
+    ("field_name", "value"),
+    [
+        ("document_name", 12),
+        ("parties", "Acme Inc."),
+        ("agreement_date", "31/01/2024"),
+        ("expiration_date", "forever"),
+        ("renewal_term", {"amount": "1", "unit": "years"}),
+        ("renewal_term", {"amount": 1, "unit": "weeks"}),
+        ("non_compete", "yes"),
+    ],
+)
+def test_a_value_of_the_wrong_type_is_refused(field_name: str, value: Any) -> None:
+    """As strictly as the model's own answer is read."""
+    with pytest.raises(ValidationError):
+        checked_value(field_name, value)

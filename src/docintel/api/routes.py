@@ -2,7 +2,7 @@
 
 from dataclasses import dataclass
 from datetime import date
-from typing import Annotated
+from typing import Annotated, Any
 from uuid import UUID
 
 import pypdfium2
@@ -15,11 +15,15 @@ from fastapi import (
     UploadFile,
     status,
 )
+from pydantic import BaseModel, ValidationError
 
 from docintel.api.dependencies import Services, current_client, retry_after, services
 from docintel.domain.fields import CLAUSE_FIELD_NAMES
+from docintel.domain.record import ContractRecord, checked_value
 from docintel.parsing.parsers import choose_parser
 from docintel.parsing.pdfium import count_pages
+from docintel.storage.corrections import NoRecordError, add_correction
+from docintel.storage.deletion import JobRunningError, delete_upload
 from docintel.storage.uploads import (
     ClauseCount,
     DayLimitError,
@@ -42,6 +46,17 @@ router = APIRouter(prefix="/v1")
 
 ClientId = Annotated[UUID, Depends(current_client)]
 Reached = Annotated[Services, Depends(services)]
+
+
+class Correction(BaseModel):
+    """A reviewer's value for one field, in the form the record holds it.
+
+    Such as true for a clause, "2024-01-31" or "perpetual" for an expiration
+    date, or {"amount": 30, "unit": "days"} for a duration. The model's own
+    value confirms the field.
+    """
+
+    value: Any
 
 
 @dataclass(frozen=True)
@@ -143,6 +158,63 @@ def get_document(document_id: UUID, client_id: ClientId, reached: Reached) -> Up
     if upload is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "No such document.")
     return upload
+
+
+@router.patch("/documents/{document_id}/fields/{field_name}")
+def correct_field(
+    document_id: UUID,
+    field_name: str,
+    correction: Correction,
+    client_id: ClientId,
+    reached: Reached,
+) -> Upload:
+    """Stores a reviewer's value for one field, and returns the record with it.
+
+    The model's answer is kept apart. A record sent to review is reviewed once
+    each of its flagged fields is corrected or confirmed.
+    """
+    if field_name not in ContractRecord.model_fields:
+        raise HTTPException(
+            status.HTTP_404_NOT_FOUND, f"No field is named {field_name}."
+        )
+    try:
+        value = checked_value(field_name, correction.value)
+    except ValidationError as error:
+        problem = error.errors()[0]["msg"]
+        raise HTTPException(
+            status.HTTP_422_UNPROCESSABLE_CONTENT,
+            f"Not a value for {field_name}: {problem}.",
+        ) from error
+    with reached.pool.connection() as connection:
+        try:
+            found = add_correction(
+                connection, client_id, document_id, field_name, value
+            )
+        except NoRecordError as error:
+            raise HTTPException(
+                status.HTTP_409_CONFLICT, "The document has no record to correct yet."
+            ) from error
+        upload = read_upload(connection, client_id, document_id)
+    if not found or upload is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "No such document.")
+    return upload
+
+
+@router.delete("/documents/{document_id}", status_code=status.HTTP_204_NO_CONTENT)
+def delete_document(document_id: UUID, client_id: ClientId, reached: Reached) -> None:
+    """Deletes the document and everything made from it, unless a worker has it now."""
+    with reached.pool.connection() as connection:
+        try:
+            found = delete_upload(
+                connection, reached.s3_client, reached.bucket, client_id, document_id
+            )
+        except JobRunningError as error:
+            raise HTTPException(
+                status.HTTP_409_CONFLICT,
+                "A worker is answering the document; ask again once it is done.",
+            ) from error
+    if not found:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "No such document.")
 
 
 @router.get("/documents")
