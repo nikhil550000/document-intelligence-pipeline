@@ -1,0 +1,190 @@
+"""The endpoints a client calls with its key. Each reaches only its own documents."""
+
+from dataclasses import dataclass
+from datetime import date
+from typing import Annotated
+from uuid import UUID
+
+import pypdfium2
+from fastapi import (
+    APIRouter,
+    Depends,
+    HTTPException,
+    Query,
+    Response,
+    UploadFile,
+    status,
+)
+
+from docintel.api.dependencies import Services, current_client, retry_after, services
+from docintel.domain.fields import CLAUSE_FIELD_NAMES
+from docintel.parsing.parsers import choose_parser
+from docintel.parsing.pdfium import count_pages
+from docintel.storage.uploads import (
+    ClauseCount,
+    DayLimitError,
+    NoServiceRunError,
+    Upload,
+    UploadSummary,
+    add_upload,
+    count_clauses,
+    list_uploads,
+    read_upload,
+)
+
+# CUAD's largest PDF is 3.7 MB and 154 pages; a 300-page scan is about 24 MB.
+MAX_UPLOAD_BYTES = 25 * 1024 * 1024
+MAX_PAGES = 300
+# A file name longer than any a system writes is cut, not stored whole.
+MAX_FILE_NAME = 255
+
+router = APIRouter(prefix="/v1")
+
+ClientId = Annotated[UUID, Depends(current_client)]
+Reached = Annotated[Services, Depends(services)]
+
+
+@dataclass(frozen=True)
+class DocumentPage:
+    """A page of a client's documents, and where the next page starts."""
+
+    documents: list[UploadSummary]
+    # Given as `after` for the next page; None on the last page.
+    next_after: UUID | None
+
+
+@dataclass(frozen=True)
+class ClauseAnalytics:
+    """How many of a client's answered contracts contain each clause type."""
+
+    contracts: int
+    clauses: list[ClauseCount]
+
+
+@router.post(
+    "/documents",
+    status_code=status.HTTP_202_ACCEPTED,
+    responses={200: {"description": "The same file was uploaded before"}},
+)
+def upload_document(
+    response: Response,
+    client_id: ClientId,
+    reached: Reached,
+    file: UploadFile,
+    force: bool = False,
+) -> Upload:
+    """Takes a PDF and queues it, answering at once with its job's state.
+
+    The same file again answers with what is stored for it and queues nothing,
+    unless `force`.
+    """
+    pdf = file.file.read(MAX_UPLOAD_BYTES + 1)
+    if len(pdf) > MAX_UPLOAD_BYTES:
+        raise HTTPException(
+            status.HTTP_413_CONTENT_TOO_LARGE,
+            f"A PDF of at most {MAX_UPLOAD_BYTES // (1024 * 1024)} MB is taken.",
+        )
+    try:
+        pages = count_pages(pdf)
+        if pages > MAX_PAGES:
+            raise HTTPException(
+                status.HTTP_413_CONTENT_TOO_LARGE,
+                f"A PDF of at most {MAX_PAGES} pages is taken; this has {pages}.",
+            )
+        parser, text_page_share = choose_parser(pdf)
+    except pypdfium2.PdfiumError as error:
+        raise HTTPException(
+            status.HTTP_415_UNSUPPORTED_MEDIA_TYPE, "The file does not open as a PDF."
+        ) from error
+    file_name = (file.filename or "upload.pdf")[:MAX_FILE_NAME]
+    with reached.pool.connection() as connection:
+        try:
+            document_id, queued = add_upload(
+                connection,
+                reached.s3_client,
+                reached.bucket,
+                client_id,
+                pdf,
+                file_name,
+                parser,
+                text_page_share,
+                force,
+            )
+        except NoServiceRunError as error:
+            raise HTTPException(
+                status.HTTP_503_SERVICE_UNAVAILABLE,
+                "Uploads are not taken now: no service run is open.",
+            ) from error
+        except DayLimitError as error:
+            raise HTTPException(
+                status.HTTP_429_TOO_MANY_REQUESTS,
+                "The daily upload limit is reached.",
+                headers={"Retry-After": retry_after(error.wait.total_seconds())},
+            ) from error
+        upload = read_upload(connection, client_id, document_id)
+    # Written just above, in this client's name.
+    assert upload is not None
+    if queued:
+        response.headers["Location"] = f"/v1/documents/{document_id}"
+    else:
+        response.status_code = status.HTTP_200_OK
+    return upload
+
+
+@router.get("/documents/{document_id}")
+def get_document(document_id: UUID, client_id: ClientId, reached: Reached) -> Upload:
+    """The document's job state, and its record and flagged fields once answered.
+
+    Another client's document is not found, as if it did not exist, so no
+    client learns which ids are real.
+    """
+    with reached.pool.connection() as connection:
+        upload = read_upload(connection, client_id, document_id)
+    if upload is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "No such document.")
+    return upload
+
+
+@router.get("/documents")
+def list_documents(
+    client_id: ClientId,
+    reached: Reached,
+    limit: Annotated[int, Query(ge=1, le=100)] = 50,
+    after: UUID | None = None,
+    governing_law: str | None = None,
+    clause: str | None = None,
+    expiring_before: date | None = None,
+) -> DocumentPage:
+    """A page of the client's documents, newest first, that match every filter given.
+
+    `governing_law` matches a part of the answer, in any case: "new york" finds
+    "State of New York". `clause` keeps the records that find it present.
+    """
+    if clause is not None and clause not in CLAUSE_FIELD_NAMES:
+        raise HTTPException(
+            status.HTTP_422_UNPROCESSABLE_CONTENT, f"No clause type is named {clause}."
+        )
+    with reached.pool.connection() as connection:
+        # One more than asked for, to tell whether there is a next page.
+        found = list_uploads(
+            connection,
+            client_id,
+            limit + 1,
+            after,
+            governing_law,
+            clause,
+            expiring_before,
+        )
+    page = found[:limit]
+    next_after = None
+    if len(found) > limit:
+        next_after = page[-1].id
+    return DocumentPage(documents=page, next_after=next_after)
+
+
+@router.get("/analytics/clauses")
+def clause_analytics(client_id: ClientId, reached: Reached) -> ClauseAnalytics:
+    """For each clause type, how many of the client's answered contracts contain it."""
+    with reached.pool.connection() as connection:
+        contracts, clauses = count_clauses(connection, client_id)
+    return ClauseAnalytics(contracts=contracts, clauses=clauses)

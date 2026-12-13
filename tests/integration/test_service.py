@@ -2,12 +2,9 @@
 
 import hashlib
 import json
-import threading
-import time
 from collections.abc import Callable
 from contextlib import AbstractContextManager
 from datetime import timedelta
-from decimal import Decimal
 from typing import TYPE_CHECKING, Any
 from uuid import UUID
 
@@ -21,8 +18,9 @@ from worker_runs import (
     FAST_CONFIG,
     FakeProvider,
     finished_spans,
+    open_service_run,
     response,
-    start_worker,
+    work_until_jobs_end,
 )
 
 from docintel import worker
@@ -32,28 +30,12 @@ from docintel.pipeline import longest_job, longest_reading, run_config_from
 from docintel.storage.clients import add_client
 from docintel.storage.jobs import Job, add_jobs, claim_job, mark_succeeded
 from docintel.storage.objects import put_object
-from docintel.storage.runs import add_run, close_service_run
+from docintel.storage.runs import close_service_run
 
 if TYPE_CHECKING:
     from mypy_boto3_s3 import S3Client
 
 HOUR = timedelta(hours=1)
-
-
-def open_service_run(connection: psycopg.Connection) -> UUID:
-    """Opens a service run of the fast configuration."""
-    return add_run(
-        connection,
-        "pdfium-deepseek-flash",
-        FAST_CONFIG,
-        PARSER_VERSION,
-        "0" * 40,
-        CODE,
-        "uploads",
-        Decimal(1),
-        False,
-        service=True,
-    )
 
 
 def add_upload(
@@ -149,31 +131,6 @@ def test_only_a_scan_worker_takes_the_jobs_docling_reads(
     assert taken is not None
     assert taken.document_id == text
     assert claim_job(connection, HOUR, CODE) is None
-
-
-def work_until_jobs_end(
-    connection: psycopg.Connection,
-    database_url: str,
-    s3_client: "S3Client",
-    bucket: str,
-    provider: FakeProvider,
-) -> list[str]:
-    """Runs a worker until no job waits or runs, as a service run never ends."""
-    stop = threading.Event()
-    outcomes: list[str] = []
-    thread = start_worker(database_url, s3_client, bucket, provider, stop, outcomes)
-    deadline = time.monotonic() + 30
-    try:
-        while connection.execute(
-            "SELECT 1 FROM jobs WHERE state IN ('queued', 'running')"
-        ).fetchone():
-            if time.monotonic() > deadline:
-                raise TimeoutError("the jobs did not end")
-            time.sleep(0.05)
-    finally:
-        stop.set()
-        thread.join()
-    return outcomes
 
 
 def test_a_worker_reads_an_upload_then_answers_it_within_one_time_limit(

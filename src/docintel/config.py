@@ -18,6 +18,8 @@ class Settings(BaseSettings):
     s3_access_key_id: str
     s3_secret_access_key: SecretStr
     s3_bucket: str
+    # Where the API counts each client's requests of the last minute.
+    redis_url: str = "redis://localhost:6379/0"
     # Phoenix, where workers send their spans.
     phoenix_url: str = "http://localhost:6006"
     # A system key made in Phoenix. Only the commands that talk to it need it.

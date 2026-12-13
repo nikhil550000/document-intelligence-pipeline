@@ -15,8 +15,10 @@ from uuid import UUID
 
 import psycopg
 import typer
+import uvicorn
 from opentelemetry import trace
 
+from docintel.api.app import make_app
 from docintel.config import Settings
 from docintel.domain.fields import ALL_FIELDS, NON_CLAUSE_FIELDS
 from docintel.evaluation.agreement import RunTotals, compare_records, write_agreement
@@ -757,6 +759,19 @@ def service_close() -> None:
         typer.echo("No service run is open.")
         raise typer.Exit(code=1)
     typer.echo(f"Closed service run {run_id}. It takes no more uploads.")
+
+
+@app.command("api")
+def api(
+    host: str = typer.Option(
+        "127.0.0.1", help="The address to listen on; 0.0.0.0 inside a container."
+    ),
+    port: int = typer.Option(8000, help="The port to listen on."),
+) -> None:
+    """Serve the HTTP API until stopped."""
+    log_as_json()
+    # No log configuration of uvicorn's own, so its lines are written as JSON too.
+    uvicorn.run(make_app(Settings()), host=host, port=port, log_config=None)
 
 
 @app.command("worker")

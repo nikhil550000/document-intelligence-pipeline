@@ -133,6 +133,22 @@ def queue_run(
     return run_id
 
 
+def open_service_run(connection: psycopg.Connection) -> UUID:
+    """Opens a service run of the fast configuration."""
+    return add_run(
+        connection,
+        "pdfium-deepseek-flash",
+        FAST_CONFIG,
+        PARSER_VERSION,
+        "0" * 40,
+        CODE,
+        "uploads",
+        Decimal(1),
+        False,
+        service=True,
+    )
+
+
 def start_worker(
     database_url: str,
     s3_client: "S3Client",
@@ -195,6 +211,31 @@ def work_until_run_ends(
         stop.set()
         for thread in threads:
             thread.join()
+    return outcomes
+
+
+def work_until_jobs_end(
+    connection: psycopg.Connection,
+    database_url: str,
+    s3_client: "S3Client",
+    bucket: str,
+    provider: FakeProvider,
+) -> list[str]:
+    """Runs a worker until no job waits or runs, as a service run never ends."""
+    stop = threading.Event()
+    outcomes: list[str] = []
+    thread = start_worker(database_url, s3_client, bucket, provider, stop, outcomes)
+    deadline = time.monotonic() + 30
+    try:
+        while connection.execute(
+            "SELECT 1 FROM jobs WHERE state IN ('queued', 'running')"
+        ).fetchone():
+            if time.monotonic() > deadline:
+                raise TimeoutError("the jobs did not end")
+            time.sleep(0.05)
+    finally:
+        stop.set()
+        thread.join()
     return outcomes
 
 

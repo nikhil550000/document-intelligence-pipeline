@@ -75,6 +75,19 @@ def read_client_id(connection: psycopg.Connection[TupleRow], name: str) -> UUID 
     return client_id
 
 
+def read_requests_per_minute(
+    connection: psycopg.Connection[TupleRow], client_id: UUID
+) -> int:
+    """Returns how many requests a minute the client may make."""
+    row = connection.execute(
+        "SELECT requests_per_minute FROM clients WHERE id = %s", (client_id,)
+    ).fetchone()
+    # Called for a client just found by its key; a client is never removed.
+    assert row is not None
+    limit: int = row[0]
+    return limit
+
+
 def create_key(connection: psycopg.Connection[TupleRow], client_id: UUID) -> str:
     """Makes a key for a client and returns it. It cannot be read back later."""
     key_id = secrets.token_hex(4)

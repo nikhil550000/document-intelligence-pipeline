@@ -41,6 +41,9 @@ mutation ($input: UpdateModelMutationInput!) {
 
 # Given by the worker for each attempt at a job, so a line can be joined to its job.
 JOB_FIELDS = ("run_id", "job_id", "attempt", "document_id")
+# Given by the API for each request. The path, without its query, which can
+# hold a client's search.
+REQUEST_FIELDS = ("method", "path", "status_code", "milliseconds", "client_id")
 
 
 class PhoenixError(Exception):
@@ -165,7 +168,7 @@ class JsonFormatter(logging.Formatter):
             "logger": record.name,
             "message": record.getMessage(),
         }
-        for field in JOB_FIELDS:
+        for field in JOB_FIELDS + REQUEST_FIELDS:
             if hasattr(record, field):
                 line[field] = getattr(record, field)
         # The handler formats in the thread that logged, so this is that

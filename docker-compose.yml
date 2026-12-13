@@ -34,6 +34,44 @@ services:
       timeout: 5s
       retries: 30
 
+  # Counts each client's requests of the last minute. Nothing is written to disk:
+  # a count lives a minute, and the API serves without it.
+  redis:
+    image: redis:8.6-alpine
+    command: ["redis-server", "--save", "", "--appendonly", "no"]
+    ports:
+      - "6379:6379"
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 2s
+      timeout: 5s
+      retries: 30
+
+  # The same image as `worker`, started as the API.
+  api:
+    build:
+      context: .
+      target: worker
+    command: ["docintel", "api", "--host", "0.0.0.0"]
+    env_file: .env
+    environment:
+      DOCINTEL_DATABASE_URL: postgresql://${POSTGRES_USER}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB}
+      DOCINTEL_S3_ENDPOINT_URL: http://objectstore:8333
+      DOCINTEL_REDIS_URL: redis://redis:6379/0
+    ports:
+      - "8000:8000"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      objectstore:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/readyz')"]
+      interval: 2s
+      timeout: 5s
+      retries: 30
+    restart: on-failure
+
   # Phoenix keeps its traces in a database and a role of its own, made here once,
   # so the tracing tool has no access to the pipeline's tables.
   phoenix-database:

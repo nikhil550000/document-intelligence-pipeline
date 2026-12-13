@@ -121,6 +121,27 @@ docker compose up --detach --build worker scan-worker
 
 One service run is open at a time. It stays open while no upload waits, until `uv run docintel service close`; the uploads it holds are still answered after that. An upload is read in the worker that takes it, and the reading counts in that worker's time limit: by PDFium when PDFium finds text on at least half its pages, and otherwise by Docling, in `scan-worker`, which takes only those uploads. A scan then never holds a worker that answers text contracts, and Docling's models are loaded in that one worker alone. When the ceiling is reached, uploads wait until `docintel resume` raises it. RapidOCR's models are published only on modelscope.cn, which does not always answer, so `scan-worker` is built from a copy in `data/docling-models`, fetched once with `uv run --group docling docling-tools models download --output-dir data/docling-models rapidocr --rapidocr-backend-lang onnxruntime:en`; the build checks each file against the hash RapidOCR pins for it.
 
+### Serve the API
+
+```
+docker compose up --detach --wait --build redis api
+uv run docintel client add firm-a
+uv run docintel key create firm-a
+```
+
+The API listens on http://localhost:8000, and its interactive documentation is at http://localhost:8000/docs. `key create` prints a key once, as `dip_<id>_<secret>`; only a hash of the secret is kept, and `docintel key revoke <id>` ends it. Every endpoint but `/healthz` and `/readyz` needs a key:
+
+```
+curl -H "Authorization: Bearer $KEY" -F "file=@contract.pdf" http://localhost:8000/v1/documents
+curl -H "Authorization: Bearer $KEY" http://localhost:8000/v1/documents/<id>
+```
+
+An upload is answered at once with the document's id and the state of its job (`queued`, `running`, `succeeded` or `failed`), and a worker answers it later. Asked for again, the document then has its record, the record's status, and the fields flagged for review with the problems found in them. The file must open as a PDF (else 415) of at most 25 MB and 300 pages (else 413), and while no service run is open an upload is refused with 503; nothing is stored for a file refused. The same file again from the same client returns what is stored for it and queues nothing. With `?force=true` it is queued again, unless the open service run already has a job for it, whose answer would be the same, from the cache.
+
+`GET /v1/documents` lists a client's documents, newest first, 50 to a page (`limit`; the next page starts `after` the page's `next_after`). Its filters: `governing_law`, which matches a part of the answer in any case, so `new york` finds `State of New York`; `clause`, a clause type the record finds present, such as `non_compete`; and `expiring_before`, a date. `GET /v1/analytics/clauses` counts, for each clause type, the client's answered contracts that contain it.
+
+A client sees only its own documents: another client's document is 404, as an id that does not exist. A client may make 60 requests a minute and 100 uploads in any 24 hours, unless `client add` is given `--requests-per-minute` and `--uploads-per-day`; over either, the answer is 429 with `Retry-After`. Requests are counted in Redis. If Redis cannot be reached, requests are served without that count, while the daily count, taken from Postgres, still holds. `docker compose logs api` shows one JSON line for each request: its method, path, status, time and client, with no text from a contract and no file name. `uv run docintel api` serves the API outside Docker.
+
 ### Extract the records
 
 ```
