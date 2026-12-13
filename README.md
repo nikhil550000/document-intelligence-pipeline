@@ -142,6 +142,41 @@ An upload is answered at once with the document's id and the state of its job (`
 
 A client sees only its own documents: another client's document is 404, as an id that does not exist. A client may make 60 requests a minute and 100 uploads in any 24 hours, unless `client add` is given `--requests-per-minute` and `--uploads-per-day`; over either, the answer is 429 with `Retry-After`. Requests are counted in Redis. If Redis cannot be reached, requests are served without that count, while the daily count, taken from Postgres, still holds. `docker compose logs api` shows one JSON line for each request: its method, path, status, time and client, with no text from a contract and no file name. `uv run docintel api` serves the API outside Docker.
 
+A reviewer corrects a field with `PATCH /v1/documents/{id}/fields/{field}` and a JSON body `{"value": ...}`, in the form the record holds it: `true` for a clause, `"2024-01-31"` or `"perpetual"` for an expiration date, `{"amount": 30, "unit": "days"}` for a duration, a list of names for the parties. The value is checked as the model's own answer is (a date that is not a date is 422, and nothing is stored). The correction is stored apart, with the model's value beside it, so the model's answer is never lost; the record then shows the corrected value and lists the field in `corrected`. Sending the model's own value confirms a field. A record sent to review becomes `reviewed` once each flagged field is corrected or confirmed. `DELETE /v1/documents/{id}` removes the document, its record, corrections and jobs, and its PDF, text and cached answers from the object store, except what another document of the same file still uses; it is refused with 409 while a worker is answering the document. Audit rows stay, and name no value from the contract.
+
+A session against Compose, with a service run open, two clients' keys in `$KEY_A` and `$KEY_B`, and the first pages of two CUAD contracts and a scan-style copy of one:
+
+```
+$ curl -H "Authorization: Bearer $KEY_A" -F file=@cobranding-first-pages.pdf http://localhost:8000/v1/documents
+{"id":"01a26f1e-dbcd-7131-a903-dbce14b5f9f2","file_name":"cobranding-first-pages.pdf","state":"queued","status":null,"record":null,"flagged":[],"corrected":[],...}
+
+$ curl -H "Authorization: Bearer $KEY_A" http://localhost:8000/v1/documents
+{"documents":[
+  {"id":"01a26f1e-dc50-...","file_name":"cobranding-first-pages-scan.pdf","state":"succeeded","status":"valid",...},
+  {"id":"01a26f1e-dbcd-...","file_name":"cobranding-first-pages.pdf","state":"succeeded","status":"valid",...},
+  {"id":"01a26f1e-db25-...","file_name":"affiliate-first-pages.pdf","state":"succeeded","status":"valid",...}],
+ "next_after":null}
+
+$ curl -H "Authorization: Bearer $KEY_A" http://localhost:8000/v1/documents/01a26f1e-dbcd-7131-a903-dbce14b5f9f2
+{"state":"succeeded","status":"valid","record":{"document_name":{"value":"CO-BRANDING AND ADVERTISING AGREEMENT",...},
+ "parties":{"names":["I-ESCROW, INC.","2THEMART.COM, INC."],...},"governing_law":{"value":null,...},...},"flagged":[],"corrected":[]}
+
+$ curl -X PATCH -H "Authorization: Bearer $KEY_A" -H "Content-Type: application/json" \
+    -d '{"value": "New York"}' http://localhost:8000/v1/documents/01a26f1e-dbcd-7131-a903-dbce14b5f9f2/fields/governing_law
+{"record":{...,"governing_law":{"value":"New York",...},...},"corrected":["governing_law"],...}
+
+$ curl -X PATCH ... -d '{"value": "31/01/2024"}' .../fields/agreement_date
+{"detail":"Not a value for agreement_date: Input should be a valid date in the format YYYY-MM-DD, invalid character in year."}   (422)
+
+$ curl -H "Authorization: Bearer $KEY_B" http://localhost:8000/v1/documents/01a26f1e-dbcd-7131-a903-dbce14b5f9f2
+{"detail":"No such document."}   (404, as for an id that does not exist)
+
+$ curl -X DELETE -H "Authorization: Bearer $KEY_A" http://localhost:8000/v1/documents/01a26f1e-db25-74ba-8efd-ef525b8f8e72
+(204)
+```
+
+The three uploads were answered at once (0.07 to 0.29 seconds). The two PDFs with text were read by PDFium and answered in about 5 seconds; the scan was read by Docling in `scan-worker`, in 60 seconds for three pages. DeepSeek V4.1 Flash answered all three for $0.0093 together. After the deletion no row of that document is left but its audit rows (`queued`, `started`, `succeeded`, `deleted`), and its PDF, text and response are gone from the object store.
+
 ### Extract the records
 
 ```
