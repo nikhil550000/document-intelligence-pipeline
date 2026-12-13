@@ -1,0 +1,23 @@
+# The text layer read by PDFium, and one model answering the whole record. As
+# pdfium-deepseek-flash, but the prompt's definitions of uncapped liability,
+# change of control and non-compete say what counts and what does not.
+parser = "pdfium"
+prompt_version = 2
+
+[model]
+base_url = "https://api.fireworks.ai/inference/v1"
+name = "accounts/fireworks/models/deepseek-v4p1-flash-1017"
+# About five times the longest answer expected, and about 90 seconds of output.
+max_tokens = 16384
+# Off: with a schema the provider returns no thinking, and would bill it.
+reasoning_effort = "none"
+# The most tokens of one request, read from Fireworks' model list on 2026-12-07.
+context_window = 1048576
+# The fewest bytes of contract text one token held on dev, 2.77, measured
+# on 2026-12-07 from the provider's counts, rounded down to be safe.
+bytes_per_token = 2.5
+
+[retries]
+timeout_seconds = 300
+max_attempts = 4
+first_wait_seconds = 10

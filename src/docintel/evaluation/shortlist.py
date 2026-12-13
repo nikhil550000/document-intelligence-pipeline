@@ -250,10 +250,11 @@ def check_list(answers: list[ContractAnswers], with_review: bool) -> ListCheck:
     return ListCheck(groups, scores, intervals_of_scores(drawn_scores))
 
 
-def write_shortlist(folder: Path, title: str, shortlist: Shortlist) -> None:
-    """Writes the lists and the fields' scores as Markdown, and each contract as CSV."""
+def write_shortlist(folder: Path, title: str, shortlists: list[Shortlist]) -> None:
+    """Writes each run's lists and fields' scores as Markdown, its contracts as CSV."""
     folder.mkdir(parents=True, exist_ok=True)
     list_header = [
+        "Run",
         "List",
         "Found",
         "Extra",
@@ -266,23 +267,30 @@ def write_shortlist(folder: Path, title: str, shortlist: Shortlist) -> None:
         "Recall",
         "F1",
     ]
-    list_rows = [
-        list_row("The model's answers", shortlist.without_review),
-        list_row("With flagged records added", shortlist.with_review),
-    ]
+    list_rows = []
     field_rows = []
-    for field in shortlist.fields:
-        cells = score_cells(field.scores, field.intervals)
-        field_rows.append([f"`{field.name}`", *cells, str(support(field.counts))])
+    run_lines = []
+    for shortlist in shortlists:
+        run = f"`{shortlist.run_name}`"
+        list_rows.append(
+            [run, *list_row("The model's answers", shortlist.without_review)]
+        )
+        list_rows.append(
+            [run, *list_row("With flagged records added", shortlist.with_review)]
+        )
+        for field in shortlist.fields:
+            cells = score_cells(field.scores, field.intervals)
+            support_cell = str(support(field.counts))
+            field_rows.append([run, f"`{field.name}`", *cells, support_cell])
+        run_lines.append(
+            f"- {run}: {len(shortlist.answers)} contracts, model cost"
+            f" ${shortlist.cost_usd:.2f} at list price, median"
+            f" {shortlist.median_seconds:.2f} s a contract."
+        )
 
     lines = [f"# {title}", ""]
-    lines.append(
-        f"Run `{shortlist.run_name}`, {len(shortlist.answers)} contracts. Model cost"
-        f" ${shortlist.cost_usd:.2f} at list price; median"
-        f" {shortlist.median_seconds:.2f} s a contract (an answer from the cache"
-        " takes no model time)."
-    )
-    lines.append("")
+    lines += run_lines
+    lines += ["", "An answer from the cache takes no model time.", ""]
     lines += table(list_header, list_rows)
     field_names = []
     for name in QUESTION_FIELDS:
@@ -300,28 +308,35 @@ def write_shortlist(folder: Path, title: str, shortlist: Shortlist) -> None:
         " contracts drawn again.",
         "",
     ]
-    lines += table(["Field", "Precision", "Recall", "F1", "Support"], field_rows)
+    field_header = ["Run", "Field", "Precision", "Recall", "F1", "Support"]
+    lines += table(field_header, field_rows)
     lines += [
         "",
-        "Counted on this run's contracts only. On `dev` it is a development result:"
-        " the prompt was shaped on those contracts, so it is no claim about new ones.",
+        "Counted on each run's contracts only. On `dev` it is a development result,"
+        " no claim about new contracts.",
     ]
     (folder / "shortlist.md").write_text("\n".join(lines) + "\n", encoding="utf-8")
 
     with (folder / "shortlist.csv").open("w", encoding="utf-8", newline="") as file:
         writer = csv.writer(file, lineterminator="\n")
-        header = ["contract", "status", "flagged"]
+        header = ["run", "contract", "status", "flagged"]
         header += [f"model_{name}" for name in QUESTION_FIELDS]
         header += [f"cuad_{name}" for name in QUESTION_FIELDS]
         header += ["group", "group_with_review"]
         writer.writerow(header)
-        for answers in shortlist.answers:
-            row: list[object] = [answers.contract, answers.status, answers.flagged]
-            row += [name in answers.model_yes for name in QUESTION_FIELDS]
-            row += [name in answers.cuad_yes for name in QUESTION_FIELDS]
-            row.append(group_of(answers, with_review=False).value)
-            row.append(group_of(answers, with_review=True).value)
-            writer.writerow(row)
+        for shortlist in shortlists:
+            for answers in shortlist.answers:
+                row: list[object] = [
+                    shortlist.run_name,
+                    answers.contract,
+                    answers.status,
+                    answers.flagged,
+                ]
+                row += [name in answers.model_yes for name in QUESTION_FIELDS]
+                row += [name in answers.cuad_yes for name in QUESTION_FIELDS]
+                row.append(group_of(answers, with_review=False).value)
+                row.append(group_of(answers, with_review=True).value)
+                writer.writerow(row)
 
 
 def list_row(name: str, check: ListCheck) -> list[str]:

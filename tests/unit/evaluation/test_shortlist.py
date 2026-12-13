@@ -173,13 +173,30 @@ def test_the_files_show_both_lists_and_every_contract(tmp_path: Path) -> None:
     shortlist = make_shortlist(write_run(tmp_path / "run"))
     folder = tmp_path / "out"
 
-    write_shortlist(folder, "Made-up run", shortlist)
+    write_shortlist(folder, "Made-up run", [shortlist])
 
     markdown = (folder / "shortlist.md").read_text(encoding="utf-8")
-    assert "| The model's answers | 1 | 1 | 2 | 1 | 1 | 3 | 3.00 |" in markdown
-    assert "| With flagged records added | 2 | 1 | 1 | 1 | 1 | 4 | 2.00 |" in markdown
+    assert "| `run` | The model's answers | 1 | 1 | 2 | 1 | 1 | 3 | 3.00 |" in markdown
+    assert "| `run` | With flagged records added | 2 | 1 | 1 | 1 | 1 | 4 |" in markdown
     lines = (folder / "shortlist.csv").read_text(encoding="utf-8").splitlines()
     assert len(lines) == 7
     assert lines[5] == (
-        "e.pdf,needs_review,True,False,False,False,False,True,False,missed,found"
+        "run,e.pdf,needs_review,True,False,False,False,False,True,False,missed,found"
     )
+
+
+def test_several_runs_share_one_table(tmp_path: Path) -> None:
+    """Each run has its two lines and its three fields, in the order given."""
+    first = make_shortlist(write_run(tmp_path / "first"))
+    second = make_shortlist(write_run(tmp_path / "second"))
+    folder = tmp_path / "out"
+
+    write_shortlist(folder, "Two made-up runs", [first, second])
+
+    markdown = (folder / "shortlist.md").read_text(encoding="utf-8")
+    first_line = markdown.index("| `first` | The model's answers |")
+    second_line = markdown.index("| `second` | The model's answers |")
+    assert first_line < second_line
+    assert markdown.count("| `second` | `") == 3
+    lines = (folder / "shortlist.csv").read_text(encoding="utf-8").splitlines()
+    assert len(lines) == 13

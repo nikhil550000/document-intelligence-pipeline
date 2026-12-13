@@ -991,18 +991,18 @@ def cascade(
 
 @app.command("shortlist")
 def shortlist(
-    run_id: str,
+    run_ids: list[str],
     name: str = typer.Option(help="The result's name, and its folder in reports/."),
 ) -> None:
     """List the contracts with any of three risky clauses, checked against CUAD."""
     folder = REPORTS_FOLDER / name
     try:
-        result = make_shortlist(report_folder(run_id))
+        results = [make_shortlist(report_folder(run_id)) for run_id in run_ids]
     except duckdb.Error as error:
         typer.echo(f"No shortlist: {error}.")
         raise typer.Exit(code=1) from error
     title = f"{name}: uncapped liability, change of control or non-compete"
-    write_shortlist(folder, title, result)
+    write_shortlist(folder, title, results)
     typer.echo((folder / "shortlist.md").read_text(encoding="utf-8"))
     typer.echo(f"Written to {folder}.")
 
