@@ -1,0 +1,151 @@
+run,contract,status,flagged,model_uncapped_liability,model_change_of_control,model_non_compete,cuad_uncapped_liability,cuad_change_of_control,cuad_non_compete,group,group_with_review
+pdfium-deepseek-flash-e1-01a270dd-a8af-7f10-bf35-d3a7a4efb864,AFSALABANCORPINC_08_01_1996-EX-1.1-AGENCY AGREEMENT.PDF,valid,False,True,False,False,False,False,False,extra,extra
+pdfium-deepseek-flash-e1-01a270dd-a8af-7f10-bf35-d3a7a4efb864,AIRSPANNETWORKSINC_04_11_2000-EX-10.5-Distributor Agreement.PDF,valid,False,True,False,True,False,False,True,found,found
+pdfium-deepseek-flash-e1-01a270dd-a8af-7f10-bf35-d3a7a4efb864,AMERICASSHOPPINGMALLINC_12_10_1999-EX-10.2-SITE DEVELOPMENT AND HOSTING AGREEMENT.PDF,valid,False,False,False,True,False,False,True,found,found
+pdfium-deepseek-flash-e1-01a270dd-a8af-7f10-bf35-d3a7a4efb864,"BERKELEYLIGHTS,INC_06_26_2020-EX-10.12-COLLABORATION AGREEMENT.PDF",valid,False,True,True,True,True,False,True,found,found
+pdfium-deepseek-flash-e1-01a270dd-a8af-7f10-bf35-d3a7a4efb864,BIOFRONTERAAG_04_29_2019-EX-4.17-SUPPLY AGREEMENT.PDF,valid,False,False,False,False,False,False,False,cleared,cleared
+pdfium-deepseek-flash-e1-01a270dd-a8af-7f10-bf35-d3a7a4efb864,BIOPURECORP_06_30_1999-EX-10.13-AGENCY AGREEMENT.PDF,valid,False,False,True,False,False,True,False,found,found
+pdfium-deepseek-flash-e1-01a270dd-a8af-7f10-bf35-d3a7a4efb864,"BLUEHILLSBANCORP,INC_05_20_2014-EX-1.1-AGENCY AGREEMENT.PDF",valid,False,True,False,False,False,False,False,extra,extra
+pdfium-deepseek-flash-e1-01a270dd-a8af-7f10-bf35-d3a7a4efb864,CENTRACKINTERNATIONALINC_10_29_1999-EX-10.3-WEB SITE HOSTING AGREEMENT.PDF,valid,False,True,False,False,False,False,False,extra,extra
+pdfium-deepseek-flash-e1-01a270dd-a8af-7f10-bf35-d3a7a4efb864,CHEETAHMOBILEINC_04_22_2014-EX-10.43-Cooperation Agreement.PDF,valid,False,True,False,True,False,False,True,found,found
+pdfium-deepseek-flash-e1-01a270dd-a8af-7f10-bf35-d3a7a4efb864,"DRIVENDELIVERIES,INC_05_22_2020-EX-10.4-CONSULTING AGREEMENT.PDF",valid,False,True,False,True,False,False,True,found,found
+pdfium-deepseek-flash-e1-01a270dd-a8af-7f10-bf35-d3a7a4efb864,ELANDIAINTERNATIONALINC_04_25_2007-EX-10.21-Outsourcing Agreement.PDF,valid,False,True,True,False,False,True,False,found,found
+pdfium-deepseek-flash-e1-01a270dd-a8af-7f10-bf35-d3a7a4efb864,ELECTRAMECCANICA VEHICLES CORP. - Manufacturing Agreement .PDF,valid,False,False,False,False,False,False,False,cleared,cleared
+pdfium-deepseek-flash-e1-01a270dd-a8af-7f10-bf35-d3a7a4efb864,EdietsComInc_20001030_10QSB_EX-10.4_2606646_EX-10.4_Co-Branding Agreement.pdf,valid,False,True,True,True,True,True,True,found,found
+pdfium-deepseek-flash-e1-01a270dd-a8af-7f10-bf35-d3a7a4efb864,EmbarkComInc_19991008_S-1A_EX-10.10_6487661_EX-10.10_Co-Branding Agreement.pdf,valid,False,False,False,False,False,False,False,cleared,cleared
+pdfium-deepseek-flash-e1-01a270dd-a8af-7f10-bf35-d3a7a4efb864,FLOTEKINDUSTRIESINCCN_05_09_2019-EX-10.1-SUPPLY AGREEMENT.PDF,valid,False,False,False,False,False,False,False,cleared,cleared
+pdfium-deepseek-flash-e1-01a270dd-a8af-7f10-bf35-d3a7a4efb864,GOCALLINC_03_30_2000-EX-10.7-Promotion Agreement.PDF,valid,False,False,False,True,False,False,False,extra,extra
+pdfium-deepseek-flash-e1-01a270dd-a8af-7f10-bf35-d3a7a4efb864,"GOOSEHEADINSURANCE,INC_04_02_2018-EX-10.6-Franchise Agreement.PDF",valid,False,True,True,True,False,True,True,found,found
+pdfium-deepseek-flash-e1-01a270dd-a8af-7f10-bf35-d3a7a4efb864,GluMobileInc_20070319_S-1A_EX-10.09_436630_EX-10.09_Content License Agreement4.pdf,valid,False,False,False,False,False,False,False,cleared,cleared
+pdfium-deepseek-flash-e1-01a270dd-a8af-7f10-bf35-d3a7a4efb864,"HEMISPHERX - Sales, Marketing, Distribution, and Supply Agreement.PDF",valid,False,True,False,False,False,False,False,extra,extra
+pdfium-deepseek-flash-e1-01a270dd-a8af-7f10-bf35-d3a7a4efb864,"HERTZGLOBALHOLDINGS,INC_07_07_2016-EX-10.4-INTELLECTUAL PROPERTY AGREEMENT.PDF",valid,False,True,False,True,False,False,True,found,found
+pdfium-deepseek-flash-e1-01a270dd-a8af-7f10-bf35-d3a7a4efb864,"HOSPITALITYINVESTORSTRUST,INC_04_07_2014-EX-10.26-FRANCHISE AGREEMENT.PDF",valid,False,True,True,True,False,True,True,found,found
+pdfium-deepseek-flash-e1-01a270dd-a8af-7f10-bf35-d3a7a4efb864,HUBEIMINKANGPHARMACEUTICALLTD_09_19_2006-EX-10.1-OUTSOURCING AGREEMENT.PDF,valid,False,True,False,False,False,False,False,extra,extra
+pdfium-deepseek-flash-e1-01a270dd-a8af-7f10-bf35-d3a7a4efb864,ICORECONNECTINC_10_13_2010-EX-7.1-Strategic Alliance Agreement.PDF,valid,False,False,False,False,False,False,False,cleared,cleared
+pdfium-deepseek-flash-e1-01a270dd-a8af-7f10-bf35-d3a7a4efb864,"INTERSECTENT,INC_05_11_2020-EX-10.1-SUPPLY AGREEMENT.PDF",valid,False,True,True,False,False,True,False,found,found
+pdfium-deepseek-flash-e1-01a270dd-a8af-7f10-bf35-d3a7a4efb864,"IOVANCEBIOTHERAPEUTICS,INC_08_03_2017-EX-10.1-STRATEGIC ALLIANCE AGREEMENT.PDF",valid,False,True,False,False,True,False,False,found,found
+pdfium-deepseek-flash-e1-01a270dd-a8af-7f10-bf35-d3a7a4efb864,ImpresseCorp_20000322_S-1A_EX-10.11_5199234_EX-10.11_Co-Branding Agreement.pdf,valid,False,True,False,True,True,False,True,found,found
+pdfium-deepseek-flash-e1-01a270dd-a8af-7f10-bf35-d3a7a4efb864,"KIROMICBIOPHARMA,INC_05_11_2020-EX-10.23-CONSULTING AGREEMENT.PDF",valid,False,False,False,True,False,False,True,found,found
+pdfium-deepseek-flash-e1-01a270dd-a8af-7f10-bf35-d3a7a4efb864,"KUBIENT,INC_07_02_2020-EX-10.14-MASTER SERVICES AGREEMENT_Part2.pdf",valid,False,False,False,True,False,False,False,extra,extra
+pdfium-deepseek-flash-e1-01a270dd-a8af-7f10-bf35-d3a7a4efb864,"LEGACYTECHNOLOGYHOLDINGS,INC_12_09_2005-EX-10.2-DISTRIBUTOR AGREEMENT.PDF",valid,False,False,False,True,False,False,False,extra,extra
+pdfium-deepseek-flash-e1-01a270dd-a8af-7f10-bf35-d3a7a4efb864,LOOKSMARTLTD_07_20_2012-EX-99.(D)(I)-SPONSORSHIP AGREEMENT.PDF,valid,False,False,False,False,False,False,False,cleared,cleared
+pdfium-deepseek-flash-e1-01a270dd-a8af-7f10-bf35-d3a7a4efb864,"MARSHALLHOLDINGSINTERNATIONAL,INC_04_14_2004-EX-10.15-ENDORSEMENT AGREEMENT.PDF",valid,False,False,True,False,False,True,False,found,found
+pdfium-deepseek-flash-e1-01a270dd-a8af-7f10-bf35-d3a7a4efb864,MOVADOGROUPINC_04_30_2003-EX-10.28-ENDORSEMENT AGREEMENT.PDF,valid,False,False,False,False,False,False,False,cleared,cleared
+pdfium-deepseek-flash-e1-01a270dd-a8af-7f10-bf35-d3a7a4efb864,NeuroboPharmaceuticalsInc_20190903_S-4_EX-10.36_11802165_EX-10.36_Manufacturing Agreement_ Supply Agreement.pdf,valid,False,False,False,False,False,False,False,cleared,cleared
+pdfium-deepseek-flash-e1-01a270dd-a8af-7f10-bf35-d3a7a4efb864,OLDAPIWIND-DOWNLTD_01_08_2016-EX-1.3-AGENCY AGREEMENT1.pdf,valid,False,True,False,False,False,False,False,extra,extra
+pdfium-deepseek-flash-e1-01a270dd-a8af-7f10-bf35-d3a7a4efb864,"OMINTO,INC_03_29_2004-EX-10-RESELLER AGREEMENT.PDF",valid,False,False,False,False,False,False,False,cleared,cleared
+pdfium-deepseek-flash-e1-01a270dd-a8af-7f10-bf35-d3a7a4efb864,PACIFICSYSTEMSCONTROLTECHNOLOGYINC_08_24_2000-EX-10.53-SPONSORSHIP AGREEMENT.PDF,repaired,False,False,False,False,False,False,False,cleared,cleared
+pdfium-deepseek-flash-e1-01a270dd-a8af-7f10-bf35-d3a7a4efb864,PREMIERBIOMEDICALINC_05_14_2020-EX-10.2-INTELLECTUAL PROPERTY AGREEMENT.PDF,valid,False,False,False,False,False,False,False,cleared,cleared
+pdfium-deepseek-flash-e1-01a270dd-a8af-7f10-bf35-d3a7a4efb864,PelicanDeliversInc_20200211_S-1_EX-10.3_11975895_EX-10.3_Development Agreement1.pdf,valid,False,False,False,False,False,False,False,cleared,cleared
+pdfium-deepseek-flash-e1-01a270dd-a8af-7f10-bf35-d3a7a4efb864,ReedsInc_20191113_10-Q_EX-10.4_11888303_EX-10.4_Development Agreement.pdf,valid,False,False,False,False,True,False,False,missed,missed
+pdfium-deepseek-flash-e1-01a270dd-a8af-7f10-bf35-d3a7a4efb864,"SPIENERGYCO,LTD_03_09_2011-EX-99.5-OPERATIONS AND MAINTENANCE AGREEMENT.PDF",valid,False,False,False,False,False,False,False,cleared,cleared
+pdfium-deepseek-flash-e1-01a270dd-a8af-7f10-bf35-d3a7a4efb864,SUNTRONCORP_05_17_2006-EX-10.22-MAINTENANCE AGREEMENT.PDF,valid,False,False,False,False,False,False,False,cleared,cleared
+pdfium-deepseek-flash-e1-01a270dd-a8af-7f10-bf35-d3a7a4efb864,SYKESHEALTHPLANSERVICESINC_04_24_1998-EX-10.14-OUTSOURCING AGREEMENT.PDF,valid,False,False,False,False,False,False,False,cleared,cleared
+pdfium-deepseek-flash-e1-01a270dd-a8af-7f10-bf35-d3a7a4efb864,SmartRxSystemsInc_20180914_1-A_EX1A-6 MAT CTRCT_11351705_EX1A-6 MAT CTRCT_Distributor Agreement.pdf,valid,False,False,False,False,False,False,False,cleared,cleared
+pdfium-deepseek-flash-e1-01a270dd-a8af-7f10-bf35-d3a7a4efb864,TELEGLOBEINTERNATIONALHOLDINGSLTD_03_29_2004-EX-10.10-CONSTRUCTION AND MAINTENANCE AGREEMENT.PDF,valid,False,False,False,False,False,False,False,cleared,cleared
+pdfium-deepseek-flash-e1-01a270dd-a8af-7f10-bf35-d3a7a4efb864,TELKOMSALTD_01_30_2003-EX-10-LICENCE AND MAINTENANCE AGREEMENT.PDF,valid,False,False,False,False,False,False,True,missed,missed
+pdfium-deepseek-flash-e1-01a270dd-a8af-7f10-bf35-d3a7a4efb864,TheglobeComInc_19990503_S-1A_EX-10.20_5416126_EX-10.20_Co-Branding Agreement.pdf,valid,False,True,True,False,True,True,False,found,found
+pdfium-deepseek-flash-e1-01a270dd-a8af-7f10-bf35-d3a7a4efb864,"UNITEDNATIONALBANCORP_03_03_1999-EX-99-Outsourcing Agreement with the BISYS Group, Inc..PDF",valid,False,False,False,False,False,False,False,cleared,cleared
+pdfium-deepseek-flash-e1-01a270dd-a8af-7f10-bf35-d3a7a4efb864,"VEONEER,INC_02_21_2020-EX-10.11-JOINT VENTURE AGREEMENT.PDF",valid,False,False,False,False,False,False,False,cleared,cleared
+pdfium-deepseek-flash-e1-01a270dd-a8af-7f10-bf35-d3a7a4efb864,VerizonAbsLlc_20200123_8-K_EX-10.4_11952335_EX-10.4_Service Agreement.pdf,valid,False,False,False,False,False,True,False,missed,missed
+pdfium-deepseek-flash-e1-01a270dd-a8af-7f10-bf35-d3a7a4efb864,"Zounds Hearing, Inc. - MANUFACTURING DESIGN MARKETING AGREEMENT.PDF",valid,False,False,True,False,False,True,False,found,found
+pdfium-deepseek-flash-v2-e1-01a270cd-56c1-74db-8068-ba3663ed136c,AFSALABANCORPINC_08_01_1996-EX-1.1-AGENCY AGREEMENT.PDF,valid,False,True,False,False,False,False,False,extra,extra
+pdfium-deepseek-flash-v2-e1-01a270cd-56c1-74db-8068-ba3663ed136c,AIRSPANNETWORKSINC_04_11_2000-EX-10.5-Distributor Agreement.PDF,valid,False,True,False,True,False,False,True,found,found
+pdfium-deepseek-flash-v2-e1-01a270cd-56c1-74db-8068-ba3663ed136c,AMERICASSHOPPINGMALLINC_12_10_1999-EX-10.2-SITE DEVELOPMENT AND HOSTING AGREEMENT.PDF,valid,False,False,False,True,False,False,True,found,found
+pdfium-deepseek-flash-v2-e1-01a270cd-56c1-74db-8068-ba3663ed136c,"BERKELEYLIGHTS,INC_06_26_2020-EX-10.12-COLLABORATION AGREEMENT.PDF",valid,False,True,True,True,True,False,True,found,found
+pdfium-deepseek-flash-v2-e1-01a270cd-56c1-74db-8068-ba3663ed136c,BIOFRONTERAAG_04_29_2019-EX-4.17-SUPPLY AGREEMENT.PDF,valid,False,False,False,False,False,False,False,cleared,cleared
+pdfium-deepseek-flash-v2-e1-01a270cd-56c1-74db-8068-ba3663ed136c,BIOPURECORP_06_30_1999-EX-10.13-AGENCY AGREEMENT.PDF,valid,False,False,True,False,False,True,False,found,found
+pdfium-deepseek-flash-v2-e1-01a270cd-56c1-74db-8068-ba3663ed136c,"BLUEHILLSBANCORP,INC_05_20_2014-EX-1.1-AGENCY AGREEMENT.PDF",valid,False,False,False,False,False,False,False,cleared,cleared
+pdfium-deepseek-flash-v2-e1-01a270cd-56c1-74db-8068-ba3663ed136c,CENTRACKINTERNATIONALINC_10_29_1999-EX-10.3-WEB SITE HOSTING AGREEMENT.PDF,valid,False,False,False,False,False,False,False,cleared,cleared
+pdfium-deepseek-flash-v2-e1-01a270cd-56c1-74db-8068-ba3663ed136c,CHEETAHMOBILEINC_04_22_2014-EX-10.43-Cooperation Agreement.PDF,valid,False,False,False,True,False,False,True,found,found
+pdfium-deepseek-flash-v2-e1-01a270cd-56c1-74db-8068-ba3663ed136c,"DRIVENDELIVERIES,INC_05_22_2020-EX-10.4-CONSULTING AGREEMENT.PDF",valid,False,False,False,True,False,False,True,found,found
+pdfium-deepseek-flash-v2-e1-01a270cd-56c1-74db-8068-ba3663ed136c,ELANDIAINTERNATIONALINC_04_25_2007-EX-10.21-Outsourcing Agreement.PDF,valid,False,False,True,False,False,True,False,found,found
+pdfium-deepseek-flash-v2-e1-01a270cd-56c1-74db-8068-ba3663ed136c,ELECTRAMECCANICA VEHICLES CORP. - Manufacturing Agreement .PDF,valid,False,False,False,False,False,False,False,cleared,cleared
+pdfium-deepseek-flash-v2-e1-01a270cd-56c1-74db-8068-ba3663ed136c,EdietsComInc_20001030_10QSB_EX-10.4_2606646_EX-10.4_Co-Branding Agreement.pdf,valid,False,True,True,True,True,True,True,found,found
+pdfium-deepseek-flash-v2-e1-01a270cd-56c1-74db-8068-ba3663ed136c,EmbarkComInc_19991008_S-1A_EX-10.10_6487661_EX-10.10_Co-Branding Agreement.pdf,valid,False,False,False,False,False,False,False,cleared,cleared
+pdfium-deepseek-flash-v2-e1-01a270cd-56c1-74db-8068-ba3663ed136c,FLOTEKINDUSTRIESINCCN_05_09_2019-EX-10.1-SUPPLY AGREEMENT.PDF,valid,False,False,False,False,False,False,False,cleared,cleared
+pdfium-deepseek-flash-v2-e1-01a270cd-56c1-74db-8068-ba3663ed136c,GOCALLINC_03_30_2000-EX-10.7-Promotion Agreement.PDF,valid,False,False,False,True,False,False,False,extra,extra
+pdfium-deepseek-flash-v2-e1-01a270cd-56c1-74db-8068-ba3663ed136c,"GOOSEHEADINSURANCE,INC_04_02_2018-EX-10.6-Franchise Agreement.PDF",valid,False,True,True,True,False,True,True,found,found
+pdfium-deepseek-flash-v2-e1-01a270cd-56c1-74db-8068-ba3663ed136c,GluMobileInc_20070319_S-1A_EX-10.09_436630_EX-10.09_Content License Agreement4.pdf,valid,False,False,False,False,False,False,False,cleared,cleared
+pdfium-deepseek-flash-v2-e1-01a270cd-56c1-74db-8068-ba3663ed136c,"HEMISPHERX - Sales, Marketing, Distribution, and Supply Agreement.PDF",valid,False,True,False,True,False,False,False,extra,extra
+pdfium-deepseek-flash-v2-e1-01a270cd-56c1-74db-8068-ba3663ed136c,"HERTZGLOBALHOLDINGS,INC_07_07_2016-EX-10.4-INTELLECTUAL PROPERTY AGREEMENT.PDF",valid,False,False,False,True,False,False,True,found,found
+pdfium-deepseek-flash-v2-e1-01a270cd-56c1-74db-8068-ba3663ed136c,"HOSPITALITYINVESTORSTRUST,INC_04_07_2014-EX-10.26-FRANCHISE AGREEMENT.PDF",valid,False,False,True,True,False,True,True,found,found
+pdfium-deepseek-flash-v2-e1-01a270cd-56c1-74db-8068-ba3663ed136c,HUBEIMINKANGPHARMACEUTICALLTD_09_19_2006-EX-10.1-OUTSOURCING AGREEMENT.PDF,valid,False,False,False,False,False,False,False,cleared,cleared
+pdfium-deepseek-flash-v2-e1-01a270cd-56c1-74db-8068-ba3663ed136c,ICORECONNECTINC_10_13_2010-EX-7.1-Strategic Alliance Agreement.PDF,valid,False,False,False,False,False,False,False,cleared,cleared
+pdfium-deepseek-flash-v2-e1-01a270cd-56c1-74db-8068-ba3663ed136c,"INTERSECTENT,INC_05_11_2020-EX-10.1-SUPPLY AGREEMENT.PDF",valid,False,True,True,False,False,True,False,found,found
+pdfium-deepseek-flash-v2-e1-01a270cd-56c1-74db-8068-ba3663ed136c,"IOVANCEBIOTHERAPEUTICS,INC_08_03_2017-EX-10.1-STRATEGIC ALLIANCE AGREEMENT.PDF",valid,False,False,False,False,True,False,False,missed,missed
+pdfium-deepseek-flash-v2-e1-01a270cd-56c1-74db-8068-ba3663ed136c,ImpresseCorp_20000322_S-1A_EX-10.11_5199234_EX-10.11_Co-Branding Agreement.pdf,valid,False,True,False,False,True,False,True,found,found
+pdfium-deepseek-flash-v2-e1-01a270cd-56c1-74db-8068-ba3663ed136c,"KIROMICBIOPHARMA,INC_05_11_2020-EX-10.23-CONSULTING AGREEMENT.PDF",valid,False,False,False,True,False,False,True,found,found
+pdfium-deepseek-flash-v2-e1-01a270cd-56c1-74db-8068-ba3663ed136c,"KUBIENT,INC_07_02_2020-EX-10.14-MASTER SERVICES AGREEMENT_Part2.pdf",valid,False,False,False,True,False,False,False,extra,extra
+pdfium-deepseek-flash-v2-e1-01a270cd-56c1-74db-8068-ba3663ed136c,"LEGACYTECHNOLOGYHOLDINGS,INC_12_09_2005-EX-10.2-DISTRIBUTOR AGREEMENT.PDF",valid,False,False,False,True,False,False,False,extra,extra
+pdfium-deepseek-flash-v2-e1-01a270cd-56c1-74db-8068-ba3663ed136c,LOOKSMARTLTD_07_20_2012-EX-99.(D)(I)-SPONSORSHIP AGREEMENT.PDF,valid,False,False,False,False,False,False,False,cleared,cleared
+pdfium-deepseek-flash-v2-e1-01a270cd-56c1-74db-8068-ba3663ed136c,"MARSHALLHOLDINGSINTERNATIONAL,INC_04_14_2004-EX-10.15-ENDORSEMENT AGREEMENT.PDF",valid,False,False,True,False,False,True,False,found,found
+pdfium-deepseek-flash-v2-e1-01a270cd-56c1-74db-8068-ba3663ed136c,MOVADOGROUPINC_04_30_2003-EX-10.28-ENDORSEMENT AGREEMENT.PDF,valid,False,False,False,False,False,False,False,cleared,cleared
+pdfium-deepseek-flash-v2-e1-01a270cd-56c1-74db-8068-ba3663ed136c,NeuroboPharmaceuticalsInc_20190903_S-4_EX-10.36_11802165_EX-10.36_Manufacturing Agreement_ Supply Agreement.pdf,valid,False,False,False,False,False,False,False,cleared,cleared
+pdfium-deepseek-flash-v2-e1-01a270cd-56c1-74db-8068-ba3663ed136c,OLDAPIWIND-DOWNLTD_01_08_2016-EX-1.3-AGENCY AGREEMENT1.pdf,valid,False,False,False,False,False,False,False,cleared,cleared
+pdfium-deepseek-flash-v2-e1-01a270cd-56c1-74db-8068-ba3663ed136c,"OMINTO,INC_03_29_2004-EX-10-RESELLER AGREEMENT.PDF",valid,False,False,False,False,False,False,False,cleared,cleared
+pdfium-deepseek-flash-v2-e1-01a270cd-56c1-74db-8068-ba3663ed136c,PACIFICSYSTEMSCONTROLTECHNOLOGYINC_08_24_2000-EX-10.53-SPONSORSHIP AGREEMENT.PDF,valid,False,False,False,False,False,False,False,cleared,cleared
+pdfium-deepseek-flash-v2-e1-01a270cd-56c1-74db-8068-ba3663ed136c,PREMIERBIOMEDICALINC_05_14_2020-EX-10.2-INTELLECTUAL PROPERTY AGREEMENT.PDF,valid,False,False,False,False,False,False,False,cleared,cleared
+pdfium-deepseek-flash-v2-e1-01a270cd-56c1-74db-8068-ba3663ed136c,PelicanDeliversInc_20200211_S-1_EX-10.3_11975895_EX-10.3_Development Agreement1.pdf,valid,False,False,False,False,False,False,False,cleared,cleared
+pdfium-deepseek-flash-v2-e1-01a270cd-56c1-74db-8068-ba3663ed136c,ReedsInc_20191113_10-Q_EX-10.4_11888303_EX-10.4_Development Agreement.pdf,valid,False,False,False,False,True,False,False,missed,missed
+pdfium-deepseek-flash-v2-e1-01a270cd-56c1-74db-8068-ba3663ed136c,"SPIENERGYCO,LTD_03_09_2011-EX-99.5-OPERATIONS AND MAINTENANCE AGREEMENT.PDF",valid,False,False,False,False,False,False,False,cleared,cleared
+pdfium-deepseek-flash-v2-e1-01a270cd-56c1-74db-8068-ba3663ed136c,SUNTRONCORP_05_17_2006-EX-10.22-MAINTENANCE AGREEMENT.PDF,valid,False,False,False,False,False,False,False,cleared,cleared
+pdfium-deepseek-flash-v2-e1-01a270cd-56c1-74db-8068-ba3663ed136c,SYKESHEALTHPLANSERVICESINC_04_24_1998-EX-10.14-OUTSOURCING AGREEMENT.PDF,valid,False,False,False,False,False,False,False,cleared,cleared
+pdfium-deepseek-flash-v2-e1-01a270cd-56c1-74db-8068-ba3663ed136c,SmartRxSystemsInc_20180914_1-A_EX1A-6 MAT CTRCT_11351705_EX1A-6 MAT CTRCT_Distributor Agreement.pdf,valid,False,False,False,False,False,False,False,cleared,cleared
+pdfium-deepseek-flash-v2-e1-01a270cd-56c1-74db-8068-ba3663ed136c,TELEGLOBEINTERNATIONALHOLDINGSLTD_03_29_2004-EX-10.10-CONSTRUCTION AND MAINTENANCE AGREEMENT.PDF,valid,False,False,False,False,False,False,False,cleared,cleared
+pdfium-deepseek-flash-v2-e1-01a270cd-56c1-74db-8068-ba3663ed136c,TELKOMSALTD_01_30_2003-EX-10-LICENCE AND MAINTENANCE AGREEMENT.PDF,valid,False,False,False,False,False,False,True,missed,missed
+pdfium-deepseek-flash-v2-e1-01a270cd-56c1-74db-8068-ba3663ed136c,TheglobeComInc_19990503_S-1A_EX-10.20_5416126_EX-10.20_Co-Branding Agreement.pdf,valid,False,True,True,False,True,True,False,found,found
+pdfium-deepseek-flash-v2-e1-01a270cd-56c1-74db-8068-ba3663ed136c,"UNITEDNATIONALBANCORP_03_03_1999-EX-99-Outsourcing Agreement with the BISYS Group, Inc..PDF",valid,False,False,False,False,False,False,False,cleared,cleared
+pdfium-deepseek-flash-v2-e1-01a270cd-56c1-74db-8068-ba3663ed136c,"VEONEER,INC_02_21_2020-EX-10.11-JOINT VENTURE AGREEMENT.PDF",valid,False,False,False,False,False,False,False,cleared,cleared
+pdfium-deepseek-flash-v2-e1-01a270cd-56c1-74db-8068-ba3663ed136c,VerizonAbsLlc_20200123_8-K_EX-10.4_11952335_EX-10.4_Service Agreement.pdf,valid,False,False,True,False,False,True,False,found,found
+pdfium-deepseek-flash-v2-e1-01a270cd-56c1-74db-8068-ba3663ed136c,"Zounds Hearing, Inc. - MANUFACTURING DESIGN MARKETING AGREEMENT.PDF",valid,False,False,True,False,False,True,False,found,found
+pdfium-deepseek-flash-v3-e1-01a270e2-750d-7924-b23d-f2add0b02fd4,AFSALABANCORPINC_08_01_1996-EX-1.1-AGENCY AGREEMENT.PDF,valid,False,False,False,False,False,False,False,cleared,cleared
+pdfium-deepseek-flash-v3-e1-01a270e2-750d-7924-b23d-f2add0b02fd4,AIRSPANNETWORKSINC_04_11_2000-EX-10.5-Distributor Agreement.PDF,valid,False,True,False,True,False,False,True,found,found
+pdfium-deepseek-flash-v3-e1-01a270e2-750d-7924-b23d-f2add0b02fd4,AMERICASSHOPPINGMALLINC_12_10_1999-EX-10.2-SITE DEVELOPMENT AND HOSTING AGREEMENT.PDF,valid,False,False,False,True,False,False,True,found,found
+pdfium-deepseek-flash-v3-e1-01a270e2-750d-7924-b23d-f2add0b02fd4,"BERKELEYLIGHTS,INC_06_26_2020-EX-10.12-COLLABORATION AGREEMENT.PDF",valid,False,True,False,True,True,False,True,found,found
+pdfium-deepseek-flash-v3-e1-01a270e2-750d-7924-b23d-f2add0b02fd4,BIOFRONTERAAG_04_29_2019-EX-4.17-SUPPLY AGREEMENT.PDF,valid,False,False,False,False,False,False,False,cleared,cleared
+pdfium-deepseek-flash-v3-e1-01a270e2-750d-7924-b23d-f2add0b02fd4,BIOPURECORP_06_30_1999-EX-10.13-AGENCY AGREEMENT.PDF,valid,False,False,True,False,False,True,False,found,found
+pdfium-deepseek-flash-v3-e1-01a270e2-750d-7924-b23d-f2add0b02fd4,"BLUEHILLSBANCORP,INC_05_20_2014-EX-1.1-AGENCY AGREEMENT.PDF",valid,False,False,False,False,False,False,False,cleared,cleared
+pdfium-deepseek-flash-v3-e1-01a270e2-750d-7924-b23d-f2add0b02fd4,CENTRACKINTERNATIONALINC_10_29_1999-EX-10.3-WEB SITE HOSTING AGREEMENT.PDF,valid,False,False,False,False,False,False,False,cleared,cleared
+pdfium-deepseek-flash-v3-e1-01a270e2-750d-7924-b23d-f2add0b02fd4,CHEETAHMOBILEINC_04_22_2014-EX-10.43-Cooperation Agreement.PDF,valid,False,False,False,True,False,False,True,found,found
+pdfium-deepseek-flash-v3-e1-01a270e2-750d-7924-b23d-f2add0b02fd4,"DRIVENDELIVERIES,INC_05_22_2020-EX-10.4-CONSULTING AGREEMENT.PDF",valid,False,False,False,True,False,False,True,found,found
+pdfium-deepseek-flash-v3-e1-01a270e2-750d-7924-b23d-f2add0b02fd4,ELANDIAINTERNATIONALINC_04_25_2007-EX-10.21-Outsourcing Agreement.PDF,valid,False,False,True,False,False,True,False,found,found
+pdfium-deepseek-flash-v3-e1-01a270e2-750d-7924-b23d-f2add0b02fd4,ELECTRAMECCANICA VEHICLES CORP. - Manufacturing Agreement .PDF,valid,False,False,False,False,False,False,False,cleared,cleared
+pdfium-deepseek-flash-v3-e1-01a270e2-750d-7924-b23d-f2add0b02fd4,EdietsComInc_20001030_10QSB_EX-10.4_2606646_EX-10.4_Co-Branding Agreement.pdf,valid,False,True,True,True,True,True,True,found,found
+pdfium-deepseek-flash-v3-e1-01a270e2-750d-7924-b23d-f2add0b02fd4,EmbarkComInc_19991008_S-1A_EX-10.10_6487661_EX-10.10_Co-Branding Agreement.pdf,valid,False,False,False,False,False,False,False,cleared,cleared
+pdfium-deepseek-flash-v3-e1-01a270e2-750d-7924-b23d-f2add0b02fd4,FLOTEKINDUSTRIESINCCN_05_09_2019-EX-10.1-SUPPLY AGREEMENT.PDF,valid,False,False,False,False,False,False,False,cleared,cleared
+pdfium-deepseek-flash-v3-e1-01a270e2-750d-7924-b23d-f2add0b02fd4,GOCALLINC_03_30_2000-EX-10.7-Promotion Agreement.PDF,valid,False,False,False,True,False,False,False,extra,extra
+pdfium-deepseek-flash-v3-e1-01a270e2-750d-7924-b23d-f2add0b02fd4,"GOOSEHEADINSURANCE,INC_04_02_2018-EX-10.6-Franchise Agreement.PDF",valid,False,False,True,True,False,True,True,found,found
+pdfium-deepseek-flash-v3-e1-01a270e2-750d-7924-b23d-f2add0b02fd4,GluMobileInc_20070319_S-1A_EX-10.09_436630_EX-10.09_Content License Agreement4.pdf,valid,False,False,False,False,False,False,False,cleared,cleared
+pdfium-deepseek-flash-v3-e1-01a270e2-750d-7924-b23d-f2add0b02fd4,"HEMISPHERX - Sales, Marketing, Distribution, and Supply Agreement.PDF",valid,False,True,False,False,False,False,False,extra,extra
+pdfium-deepseek-flash-v3-e1-01a270e2-750d-7924-b23d-f2add0b02fd4,"HERTZGLOBALHOLDINGS,INC_07_07_2016-EX-10.4-INTELLECTUAL PROPERTY AGREEMENT.PDF",valid,False,False,False,True,False,False,True,found,found
+pdfium-deepseek-flash-v3-e1-01a270e2-750d-7924-b23d-f2add0b02fd4,"HOSPITALITYINVESTORSTRUST,INC_04_07_2014-EX-10.26-FRANCHISE AGREEMENT.PDF",valid,False,False,True,True,False,True,True,found,found
+pdfium-deepseek-flash-v3-e1-01a270e2-750d-7924-b23d-f2add0b02fd4,HUBEIMINKANGPHARMACEUTICALLTD_09_19_2006-EX-10.1-OUTSOURCING AGREEMENT.PDF,valid,False,False,False,False,False,False,False,cleared,cleared
+pdfium-deepseek-flash-v3-e1-01a270e2-750d-7924-b23d-f2add0b02fd4,ICORECONNECTINC_10_13_2010-EX-7.1-Strategic Alliance Agreement.PDF,valid,False,False,False,False,False,False,False,cleared,cleared
+pdfium-deepseek-flash-v3-e1-01a270e2-750d-7924-b23d-f2add0b02fd4,"INTERSECTENT,INC_05_11_2020-EX-10.1-SUPPLY AGREEMENT.PDF",valid,False,True,True,False,False,True,False,found,found
+pdfium-deepseek-flash-v3-e1-01a270e2-750d-7924-b23d-f2add0b02fd4,"IOVANCEBIOTHERAPEUTICS,INC_08_03_2017-EX-10.1-STRATEGIC ALLIANCE AGREEMENT.PDF",valid,False,True,False,False,True,False,False,found,found
+pdfium-deepseek-flash-v3-e1-01a270e2-750d-7924-b23d-f2add0b02fd4,ImpresseCorp_20000322_S-1A_EX-10.11_5199234_EX-10.11_Co-Branding Agreement.pdf,valid,False,True,False,False,True,False,True,found,found
+pdfium-deepseek-flash-v3-e1-01a270e2-750d-7924-b23d-f2add0b02fd4,"KIROMICBIOPHARMA,INC_05_11_2020-EX-10.23-CONSULTING AGREEMENT.PDF",valid,False,False,False,True,False,False,True,found,found
+pdfium-deepseek-flash-v3-e1-01a270e2-750d-7924-b23d-f2add0b02fd4,"KUBIENT,INC_07_02_2020-EX-10.14-MASTER SERVICES AGREEMENT_Part2.pdf",valid,False,False,False,True,False,False,False,extra,extra
+pdfium-deepseek-flash-v3-e1-01a270e2-750d-7924-b23d-f2add0b02fd4,"LEGACYTECHNOLOGYHOLDINGS,INC_12_09_2005-EX-10.2-DISTRIBUTOR AGREEMENT.PDF",valid,False,False,False,True,False,False,False,extra,extra
+pdfium-deepseek-flash-v3-e1-01a270e2-750d-7924-b23d-f2add0b02fd4,LOOKSMARTLTD_07_20_2012-EX-99.(D)(I)-SPONSORSHIP AGREEMENT.PDF,valid,False,False,False,False,False,False,False,cleared,cleared
+pdfium-deepseek-flash-v3-e1-01a270e2-750d-7924-b23d-f2add0b02fd4,"MARSHALLHOLDINGSINTERNATIONAL,INC_04_14_2004-EX-10.15-ENDORSEMENT AGREEMENT.PDF",valid,False,False,True,False,False,True,False,found,found
+pdfium-deepseek-flash-v3-e1-01a270e2-750d-7924-b23d-f2add0b02fd4,MOVADOGROUPINC_04_30_2003-EX-10.28-ENDORSEMENT AGREEMENT.PDF,valid,False,False,False,False,False,False,False,cleared,cleared
+pdfium-deepseek-flash-v3-e1-01a270e2-750d-7924-b23d-f2add0b02fd4,NeuroboPharmaceuticalsInc_20190903_S-4_EX-10.36_11802165_EX-10.36_Manufacturing Agreement_ Supply Agreement.pdf,valid,False,False,False,False,False,False,False,cleared,cleared
+pdfium-deepseek-flash-v3-e1-01a270e2-750d-7924-b23d-f2add0b02fd4,OLDAPIWIND-DOWNLTD_01_08_2016-EX-1.3-AGENCY AGREEMENT1.pdf,valid,False,False,False,False,False,False,False,cleared,cleared
+pdfium-deepseek-flash-v3-e1-01a270e2-750d-7924-b23d-f2add0b02fd4,"OMINTO,INC_03_29_2004-EX-10-RESELLER AGREEMENT.PDF",valid,False,False,False,False,False,False,False,cleared,cleared
+pdfium-deepseek-flash-v3-e1-01a270e2-750d-7924-b23d-f2add0b02fd4,PACIFICSYSTEMSCONTROLTECHNOLOGYINC_08_24_2000-EX-10.53-SPONSORSHIP AGREEMENT.PDF,valid,False,False,False,False,False,False,False,cleared,cleared
+pdfium-deepseek-flash-v3-e1-01a270e2-750d-7924-b23d-f2add0b02fd4,PREMIERBIOMEDICALINC_05_14_2020-EX-10.2-INTELLECTUAL PROPERTY AGREEMENT.PDF,valid,False,False,False,False,False,False,False,cleared,cleared
+pdfium-deepseek-flash-v3-e1-01a270e2-750d-7924-b23d-f2add0b02fd4,PelicanDeliversInc_20200211_S-1_EX-10.3_11975895_EX-10.3_Development Agreement1.pdf,valid,False,False,False,False,False,False,False,cleared,cleared
+pdfium-deepseek-flash-v3-e1-01a270e2-750d-7924-b23d-f2add0b02fd4,ReedsInc_20191113_10-Q_EX-10.4_11888303_EX-10.4_Development Agreement.pdf,valid,False,False,False,False,True,False,False,missed,missed
+pdfium-deepseek-flash-v3-e1-01a270e2-750d-7924-b23d-f2add0b02fd4,"SPIENERGYCO,LTD_03_09_2011-EX-99.5-OPERATIONS AND MAINTENANCE AGREEMENT.PDF",valid,False,False,False,False,False,False,False,cleared,cleared
+pdfium-deepseek-flash-v3-e1-01a270e2-750d-7924-b23d-f2add0b02fd4,SUNTRONCORP_05_17_2006-EX-10.22-MAINTENANCE AGREEMENT.PDF,valid,False,False,False,False,False,False,False,cleared,cleared
+pdfium-deepseek-flash-v3-e1-01a270e2-750d-7924-b23d-f2add0b02fd4,SYKESHEALTHPLANSERVICESINC_04_24_1998-EX-10.14-OUTSOURCING AGREEMENT.PDF,valid,False,False,False,False,False,False,False,cleared,cleared
+pdfium-deepseek-flash-v3-e1-01a270e2-750d-7924-b23d-f2add0b02fd4,SmartRxSystemsInc_20180914_1-A_EX1A-6 MAT CTRCT_11351705_EX1A-6 MAT CTRCT_Distributor Agreement.pdf,valid,False,False,False,False,False,False,False,cleared,cleared
+pdfium-deepseek-flash-v3-e1-01a270e2-750d-7924-b23d-f2add0b02fd4,TELEGLOBEINTERNATIONALHOLDINGSLTD_03_29_2004-EX-10.10-CONSTRUCTION AND MAINTENANCE AGREEMENT.PDF,valid,False,False,False,False,False,False,False,cleared,cleared
+pdfium-deepseek-flash-v3-e1-01a270e2-750d-7924-b23d-f2add0b02fd4,TELKOMSALTD_01_30_2003-EX-10-LICENCE AND MAINTENANCE AGREEMENT.PDF,valid,False,False,False,False,False,False,True,missed,missed
+pdfium-deepseek-flash-v3-e1-01a270e2-750d-7924-b23d-f2add0b02fd4,TheglobeComInc_19990503_S-1A_EX-10.20_5416126_EX-10.20_Co-Branding Agreement.pdf,valid,False,True,True,False,True,True,False,found,found
+pdfium-deepseek-flash-v3-e1-01a270e2-750d-7924-b23d-f2add0b02fd4,"UNITEDNATIONALBANCORP_03_03_1999-EX-99-Outsourcing Agreement with the BISYS Group, Inc..PDF",valid,False,False,False,False,False,False,False,cleared,cleared
+pdfium-deepseek-flash-v3-e1-01a270e2-750d-7924-b23d-f2add0b02fd4,"VEONEER,INC_02_21_2020-EX-10.11-JOINT VENTURE AGREEMENT.PDF",valid,False,False,False,False,False,False,False,cleared,cleared
+pdfium-deepseek-flash-v3-e1-01a270e2-750d-7924-b23d-f2add0b02fd4,VerizonAbsLlc_20200123_8-K_EX-10.4_11952335_EX-10.4_Service Agreement.pdf,valid,False,False,True,False,False,True,False,found,found
+pdfium-deepseek-flash-v3-e1-01a270e2-750d-7924-b23d-f2add0b02fd4,"Zounds Hearing, Inc. - MANUFACTURING DESIGN MARKETING AGREEMENT.PDF",valid,False,False,True,False,False,True,False,found,found
