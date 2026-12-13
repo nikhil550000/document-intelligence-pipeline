@@ -13,6 +13,7 @@ from importlib.metadata import PackageNotFoundError
 from pathlib import Path
 from uuid import UUID
 
+import duckdb
 import psycopg
 import typer
 import uvicorn
@@ -41,6 +42,7 @@ from docintel.evaluation.report import (
     intervals_from_files,
     write_report,
 )
+from docintel.evaluation.shortlist import make_shortlist, write_shortlist
 from docintel.evaluation.splits import (
     DEV_SIZE,
     E1_SIZE,
@@ -984,6 +986,24 @@ def cascade(
     folder = REPORTS_FOLDER / name
     write_cascades(folder, f"{name}: cascades", cascades)
     typer.echo((folder / "cascade.md").read_text(encoding="utf-8"))
+    typer.echo(f"Written to {folder}.")
+
+
+@app.command("shortlist")
+def shortlist(
+    run_id: str,
+    name: str = typer.Option(help="The result's name, and its folder in reports/."),
+) -> None:
+    """List the contracts with any of three risky clauses, checked against CUAD."""
+    folder = REPORTS_FOLDER / name
+    try:
+        result = make_shortlist(report_folder(run_id))
+    except duckdb.Error as error:
+        typer.echo(f"No shortlist: {error}.")
+        raise typer.Exit(code=1) from error
+    title = f"{name}: uncapped liability, change of control or non-compete"
+    write_shortlist(folder, title, result)
+    typer.echo((folder / "shortlist.md").read_text(encoding="utf-8"))
     typer.echo(f"Written to {folder}.")
 
 
