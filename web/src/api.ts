@@ -86,9 +86,9 @@ async function reasonOf(response: Response): Promise<string> {
       return body.detail;
     }
   } catch {
-    // Not JSON, as from a proxy with the API down.
+    // Not JSON: a proxy's answer, as when the API is down.
   }
-  return `The request was refused (${response.status}).`;
+  return `The service did not answer (${response.status}).`;
 }
 
 function retryAfterOf(response: Response): number | null {
