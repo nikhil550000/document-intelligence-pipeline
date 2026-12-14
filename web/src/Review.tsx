@@ -89,7 +89,7 @@ export default function Review({ upload, onChange }: { upload: Upload; onChange:
   const [quote, setQuote] = useState<Quote | null>(null);
   const [found, setFound] = useState<{ quote: Quote; finding: Finding } | null>(null);
   const [saveProblem, setSaveProblem] = useState<string | null>(null);
-  const pageArea = useRef<HTMLDivElement>(null);
+  const pdfPane = useRef<HTMLElement>(null);
 
   useEffect(() => {
     let current = true;
@@ -127,6 +127,16 @@ export default function Review({ upload, onChange }: { upload: Upload; onChange:
     [finding],
   );
 
+  function scrollToMark() {
+    const pane = pdfPane.current;
+    const mark = pane?.querySelector("mark");
+    if (!pane || !mark) {
+      return;
+    }
+    // Only the PDF's pane moves, so the record beside it stays where the reviewer is.
+    pane.scrollTop += mark.getBoundingClientRect().top - pane.getBoundingClientRect().top - pane.clientHeight / 3;
+  }
+
   function showQuote(selected: Quote) {
     setQuote(selected);
     if (selected.page !== null) {
@@ -145,7 +155,14 @@ export default function Review({ upload, onChange }: { upload: Upload; onChange:
 
   const record = upload.record ?? {};
   const flaggedFields = new Set(upload.flagged.map((flag) => flag.field));
-  const fieldNames = Object.keys(record);
+  // Stored JSON keeps its keys in its own order, so the fields are put in the
+  // order a reviewer reads them: the eight that are not clauses, then the clauses.
+  const fieldNames = [
+    ...Object.keys(KINDS).filter((name) => name in record),
+    ...Object.keys(record)
+      .filter((name) => !(name in KINDS))
+      .sort(),
+  ];
   const ordered = [
     ...fieldNames.filter((name) => flaggedFields.has(name)),
     ...fieldNames.filter((name) => !flaggedFields.has(name)),
@@ -154,7 +171,7 @@ export default function Review({ upload, onChange }: { upload: Upload; onChange:
 
   return (
     <div className="review">
-      <section className="pdf">
+      <section className="pdf" ref={pdfPane}>
         {quote !== null && <EvidenceNote quote={quote} finding={finding} />}
         {fileProblem !== null && <p className="problem">{fileProblem}</p>}
         {file !== null && (
@@ -172,17 +189,13 @@ export default function Review({ upload, onChange }: { upload: Upload; onChange:
                 </button>
               </nav>
             )}
-            <div ref={pageArea}>
-              <Page
-                pageNumber={pageNumber}
-                width={PAGE_WIDTH}
-                renderAnnotationLayer={false}
-                customTextRenderer={renderText}
-                onRenderTextLayerSuccess={() =>
-                  pageArea.current?.querySelector("mark")?.scrollIntoView({ block: "center" })
-                }
-              />
-            </div>
+            <Page
+              pageNumber={pageNumber}
+              width={PAGE_WIDTH}
+              renderAnnotationLayer={false}
+              customTextRenderer={renderText}
+              onRenderTextLayerSuccess={scrollToMark}
+            />
           </Document>
         )}
       </section>
