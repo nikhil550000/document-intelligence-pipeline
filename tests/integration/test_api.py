@@ -357,11 +357,12 @@ def add_uploads_made(
     """Writes rows as if the client had uploaded this many files, so long ago."""
     key_id = headers["Authorization"].split("_")[1]
     connection.execute(
-        "INSERT INTO documents (sha256, file_name, byte_size, client_id, created_at)"
-        " SELECT encode(sha256(convert_to(%s || number, 'UTF8')), 'hex'),"
-        "  'earlier.pdf', 1, api_keys.client_id, now() - make_interval(hours => %s)"
+        "INSERT INTO audit_events (event, job_id, run_id, document_id, attempt,"
+        " client_id, happened_at)"
+        " SELECT 'queued', gen_random_uuid(), gen_random_uuid(), gen_random_uuid(), 0,"
+        "  api_keys.client_id, now() - make_interval(hours => %s)"
         " FROM generate_series(1, %s) AS number, api_keys WHERE api_keys.id = %s",
-        (f"{hours_ago}:", hours_ago, count, key_id),
+        (hours_ago, count, key_id),
     )
 
 
@@ -772,6 +773,45 @@ def test_a_deletion_leaves_only_its_audit_rows(
     assert api.delete(f"/v1/documents/{document_id}", headers=firm_a).status_code == 404
 
 
+def test_deleted_upload_still_counts_for_the_day(
+    api: TestClient,
+    connection: psycopg.Connection,
+    pdf_of_pages: Callable[[list[str]], bytes],
+) -> None:
+    """Deleting a PDF does not refund its upload."""
+    open_service_run(connection)
+    client = headers_of(connection, "firm", uploads_per_day=1)
+    document = upload(api, client, pdf_of_pages(["first"])).json()["id"]
+    assert api.delete(f"/v1/documents/{document}", headers=client).status_code == 204
+    assert upload(api, client, pdf_of_pages(["second"])).status_code == 429
+
+
+def test_last_queued_copy_releases_the_first_copys_derivatives(
+    api: TestClient,
+    connection: psycopg.Connection,
+    database_url: str,
+    s3_client: "S3Client",
+    bucket: str,
+    empty_record: dict[str, Any],
+    pdf_of_pages: Callable[[list[str]], bytes],
+) -> None:
+    """The last owner may have no extraction of their own."""
+    open_service_run(connection)
+    a, b = headers_of(connection, "a"), headers_of(connection, "b")
+    pdf = pdf_of_pages(["Zephyrcorp"])
+    first = answered_upload(
+        api, connection, database_url, s3_client, bucket, a, pdf, empty_record
+    )
+    second = upload(api, b, pdf).json()["id"]
+    assert api.delete(f"/v1/documents/{first}", headers=a).status_code == 204
+    assert count_rows(connection, "cached_responses") == 1
+    assert api.get(f"/v1/documents/{second}/pdf", headers=b).content == pdf
+    assert api.delete(f"/v1/documents/{second}", headers=b).status_code == 204
+    assert count_rows(connection, "shared_objects") == 0
+    assert count_rows(connection, "cached_responses") == 0
+    assert s3_client.list_objects_v2(Bucket=bucket)["KeyCount"] == 0
+
+
 def test_a_deletion_keeps_what_another_document_of_the_same_file_uses(
     api: TestClient,
     connection: psycopg.Connection,
@@ -1109,6 +1149,9 @@ def test_totals_list_and_export_follow_corrections_and_deletions(
 
     correct(api, firm_a, ids["Quillworks"], "non_compete", True)
     correct(api, firm_a, ids["Zephyrcorp"], "governing_law", "Delaware")
+    correct(api, firm_a, ids["Ambertide"], "expiration_date", "2026-01-11")
+    assert totals()["expirations"]["years"] == [{"year": 2026, "contracts": 2}]
+    assert len(listed(expiring_from="2026-01-01", expiring_before="2027-01-01")) == 2
     correct(api, firm_a, ids["Ambertide"], "expiration_date", None)
 
     assert totals()["by_clause"]["non_compete"] == 2
@@ -1140,6 +1183,48 @@ def test_totals_list_and_export_follow_corrections_and_deletions(
     assert sum(other["by_clause"].values()) == 0
     assert listed(firm_b) == []
     assert exported(firm_b) == {}
+
+
+def test_export_uses_one_snapshot_during_a_correction(
+    api: TestClient,
+    connection: psycopg.Connection,
+    database_url: str,
+    s3_client: "S3Client",
+    bucket: str,
+    empty_record: dict[str, Any],
+    pdf_of_pages: Callable[[list[str]], bytes],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A concurrent correction takes effect on the next export."""
+    from docintel.api import routes
+
+    open_service_run(connection)
+    client = headers_of(connection, "firm")
+    doc = answered_upload(
+        api,
+        connection,
+        database_url,
+        s3_client,
+        bucket,
+        client,
+        pdf_of_pages(["Zephyrcorp"]),
+        empty_record,
+    )
+    correct(api, client, doc, "non_compete", True)
+    read = routes.read_current_values
+
+    def correct_after_filtering(*args: Any) -> Any:
+        correct(api, client, doc, "non_compete", False)
+        return read(*args)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(routes, "read_current_values", correct_after_filtering)
+        response = api.get("/v1/documents.csv?clause=non_compete", headers=client)
+    assert [
+        row["non_compete"] for row in csv.DictReader(io.StringIO(response.text))
+    ] == ["yes"]
+    after = api.get("/v1/documents.csv?clause=non_compete", headers=client)
+    assert list(csv.DictReader(io.StringIO(after.text))) == []
 
 
 def test_a_record_names_its_source_and_its_corrections(

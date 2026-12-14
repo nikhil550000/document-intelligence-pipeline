@@ -270,11 +270,13 @@ def wait_for_day_limit(
     A day is the last 24 hours, so the limit frees one upload at a time, as
     each upload turns a day old, instead of all at midnight.
     """
-    # The upload that has to leave the last 24 hours before another fits.
+    # The first queue event survives deletion. Later runs of the same document
+    # do not count as new uploads, even after the first event ages out.
     row = connection.execute(
-        "SELECT created_at + interval '1 day' - now() FROM documents"
-        " WHERE client_id = %s AND created_at > now() - interval '1 day'"
-        " ORDER BY created_at DESC OFFSET %s LIMIT 1",
+        "SELECT min(happened_at) + interval '24 hours' - now() FROM audit_events"
+        " WHERE client_id = %s AND event = 'queued' GROUP BY document_id"
+        " HAVING min(happened_at) > now() - interval '24 hours'"
+        " ORDER BY min(happened_at) DESC OFFSET %s LIMIT 1",
         (client_id, uploads_per_day - 1),
     ).fetchone()
     if row is None:
@@ -632,7 +634,8 @@ def read_totals(connection: psycopg.Connection[TupleRow], client_id: UUID) -> To
         (client_id,),
     ).fetchall()
     ends = connection.execute(
-        "SELECT extract(year FROM date_value)::integer, text_value, count(*)"
+        "SELECT extract(year FROM date_value)::integer,"
+        " text_value = 'perpetual', count(*)"
         " FROM current_values WHERE client_id = %s AND field_name = 'expiration_date'"
         " GROUP BY 1, 2",
         (client_id,),
@@ -648,10 +651,10 @@ def read_totals(connection: psycopg.Connection[TupleRow], client_id: UUID) -> To
     by_year: dict[int, int] = {}
     perpetual = 0
     no_expiration = 0
-    for year, text_value, count in sorted(ends, key=lambda row: row[0] or 0):
+    for year, is_perpetual, count in sorted(ends, key=lambda row: row[0] or 0):
         if year is not None:
             by_year[year] = count
-        elif text_value == "perpetual":
+        elif is_perpetual:
             perpetual = count
         else:
             no_expiration += count

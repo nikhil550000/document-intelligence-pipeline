@@ -19,6 +19,7 @@ OBJECT_USED = (
     " UNION ALL SELECT 1 FROM model_outputs WHERE response_sha256 = %(key)s"
     " UNION ALL SELECT 1 FROM extractions WHERE response_sha256 = %(key)s"
     " UNION ALL SELECT 1 FROM cached_responses WHERE response_sha256 = %(key)s"
+    " UNION ALL SELECT 1 FROM shared_objects WHERE object_sha256 = %(key)s"
     " LIMIT 1"
 )
 
@@ -64,16 +65,13 @@ def delete_upload(
         for _, state in jobs:
             if state == "running":
                 raise JobRunningError("a worker is answering the document")
-        texts = connection.execute(
-            "SELECT text_sha256 FROM parsed_texts WHERE document_id = %s",
-            (document_id,),
-        ).fetchall()
-        outputs = connection.execute(
-            "SELECT model_outputs.request_sha256, model_outputs.response_sha256"
+        objects = connection.execute(
+            "SELECT text_sha256, NULL FROM parsed_texts WHERE document_id = %s"
+            " UNION SELECT model_outputs.response_sha256, model_outputs.request_sha256"
             " FROM model_outputs"
             " JOIN extractions ON extractions.id = model_outputs.extraction_id"
             " WHERE extractions.document_id = %s",
-            (document_id,),
+            (document_id, document_id),
         ).fetchall()
 
         # Field values, problems, outputs and corrections go with the extractions.
@@ -98,17 +96,31 @@ def delete_upload(
             "SELECT 1 FROM documents WHERE sha256 = %s", (sha256,)
         ).fetchone()
         if shared is not None:
+            with connection.cursor() as cursor:
+                cursor.executemany(
+                    "INSERT INTO shared_objects VALUES (%s, %s, %s)"
+                    " ON CONFLICT DO NOTHING",
+                    [(sha256, key, request) for key, request in objects],
+                )
             return True
-        requests = [output[0] for output in outputs]
-        connection.execute(
+        objects += connection.execute(
+            "DELETE FROM shared_objects WHERE pdf_sha256 = %s"
+            " RETURNING object_sha256, request_sha256",
+            (sha256,),
+        ).fetchall()
+        requests = [request for _, request in objects if request is not None]
+        cached = connection.execute(
             "DELETE FROM cached_responses WHERE request_sha256 = ANY(%s)"
             " AND NOT EXISTS (SELECT 1 FROM model_outputs"
-            "  WHERE model_outputs.request_sha256 = cached_responses.request_sha256)",
+            "  WHERE model_outputs.request_sha256 = cached_responses.request_sha256)"
+            " AND NOT EXISTS (SELECT 1 FROM shared_objects"
+            "  WHERE shared_objects.request_sha256 = cached_responses.request_sha256)"
+            " RETURNING response_sha256",
             (requests,),
-        )
+        ).fetchall()
         keys = {sha256}
-        keys.update(text[0] for text in texts)
-        keys.update(output[1] for output in outputs)
+        keys.update(key for key, _ in objects)
+        keys.update(row[0] for row in cached)
         # Before the rows are committed: if the store fails, the rows stay and
         # the deletion can be asked for again, rather than files left unnamed.
         for key in sorted(keys):

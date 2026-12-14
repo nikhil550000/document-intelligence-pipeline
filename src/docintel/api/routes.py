@@ -382,7 +382,8 @@ def export_documents(
 ) -> Response:
     """Every document matching the filters, a row each, with its current values."""
     field_names = list(ContractRecord.model_fields)
-    with reached.pool.connection() as connection:
+    with reached.pool.connection() as connection, connection.transaction():
+        connection.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY")
         rows = list_uploads(connection, client_id, filters, None)
         values = read_current_values(connection, client_id, [row.id for row in rows])
     text = io.StringIO()
@@ -416,7 +417,8 @@ def clause_analytics(client_id: ClientId, reached: Reached) -> ClauseAnalytics:
     by its job's state; records by status; and when initial terms end. A document
     waiting or failed is in no clause's count, never counted as without it.
     """
-    with reached.pool.connection() as connection:
+    with reached.pool.connection() as connection, connection.transaction():
+        connection.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY")
         totals = read_totals(connection, client_id)
     years = []
     for year, contracts in totals.expirations_by_year.items():
