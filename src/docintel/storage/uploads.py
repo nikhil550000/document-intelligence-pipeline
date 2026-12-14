@@ -15,7 +15,7 @@ from psycopg.rows import TupleRow
 
 from docintel.domain.fields import CLAUSE_FIELD_NAMES
 from docintel.domain.record import answer_key
-from docintel.storage.jobs import add_jobs
+from docintel.storage.jobs import Job, add_jobs, queue_failed_again
 from docintel.storage.objects import get_object, put_object
 
 if TYPE_CHECKING:
@@ -38,6 +38,10 @@ SHOWN_STATUS = (
 
 class NoServiceRunError(Exception):
     """No service run is open, so an upload has nowhere to be queued."""
+
+
+class NotFailedError(Exception):
+    """The document's newest job did not fail, so there is nothing to send again."""
 
 
 class DayLimitError(Exception):
@@ -85,6 +89,7 @@ class UploadSummary:
     uploaded_at: datetime
     state: str
     status: str | None
+    failure_reason: str | None
 
 
 @dataclass(frozen=True)
@@ -161,6 +166,49 @@ def add_upload(
         document_id = row[0]
         add_jobs(connection, run_id, [document_id], parser)
     return document_id, True
+
+
+def retry_upload(
+    connection: psycopg.Connection[TupleRow], client_id: UUID, document_id: UUID
+) -> bool:
+    """Queues a client's failed document again, in the open service run.
+
+    Its failed job is queued again when the open run holds it; else the open run
+    gets a new job for it, as `force` gives. It is not an upload, so it does not
+    count in the day's.
+
+    Returns:
+        False when the client has no such document.
+
+    Raises:
+        NoServiceRunError: No service run is open.
+        NotFailedError: The document's newest job did not fail.
+    """
+    with connection.transaction():
+        run = connection.execute(
+            "SELECT id FROM runs WHERE service AND closed_at IS NULL FOR SHARE"
+        ).fetchone()
+        if run is None:
+            raise NoServiceRunError("no service run is open")
+        # Locked, so a deletion or a second retry of the document waits for this one.
+        row = connection.execute(
+            "SELECT jobs.id, jobs.run_id, jobs.state, jobs.attempt, jobs.parser"
+            " FROM documents JOIN jobs ON jobs.document_id = documents.id"
+            " WHERE documents.id = %s AND documents.client_id = %s"
+            " ORDER BY jobs.id DESC LIMIT 1 FOR UPDATE",
+            (document_id, client_id),
+        ).fetchone()
+        if row is None:
+            return False
+        job_id, job_run_id, state, attempt, parser = row
+        if state != "failed":
+            raise NotFailedError(f"the document's job is {state}")
+        if job_run_id == run[0]:
+            job = Job(job_id, job_run_id, document_id, attempt, parser)
+            queue_failed_again(connection, job, "asked again by the client")
+        else:
+            add_jobs(connection, run[0], [document_id], parser)
+    return True
 
 
 def lock_file(connection: psycopg.Connection[TupleRow], sha256: str) -> None:
@@ -313,6 +361,9 @@ def list_uploads(
     governing_law: str | None = None,
     clause: str | None = None,
     expiring_before: date | None = None,
+    party: str | None = None,
+    status: str | None = None,
+    state: str | None = None,
 ) -> list[UploadSummary]:
     """Returns a page of the client's documents, newest first, matching every filter.
 
@@ -324,6 +375,9 @@ def list_uploads(
         governing_law: Kept when the governing law contains this, in any case.
         clause: Kept when the record finds this clause present.
         expiring_before: Kept when the contract expires before this date.
+        party: Kept when a party's name contains this, in any case.
+        status: Kept when the record's status, as the client sees it, is this.
+        state: Kept when the document's newest job is in this state.
     """
     conditions = ["documents.client_id = %s"]
     parameters: list[Any] = [client_id]
@@ -350,22 +404,37 @@ def list_uploads(
             " AND field_name = 'expiration_date' AND date_value < %s)"
         )
         parameters.append(expiring_before)
+    if party is not None:
+        conditions.append(
+            "EXISTS (SELECT 1 FROM field_values, unnest(party_names) AS name"
+            " WHERE extraction_id = extractions.id AND field_name = 'parties'"
+            " AND strpos(lower(name), lower(%s)) > 0)"
+        )
+        parameters.append(party)
+    if status is not None:
+        conditions.append(f"{SHOWN_STATUS} = %s")
+        parameters.append(status)
+    if state is not None:
+        conditions.append("newest_job.state = %s")
+        parameters.append(state)
     parameters.append(limit)
     rows = connection.execute(
         "SELECT documents.id, documents.file_name, documents.created_at,"
-        f" newest_job.state, {SHOWN_STATUS} FROM documents{WITH_NEWEST_JOB}"
+        f" newest_job.state, {SHOWN_STATUS}, newest_job.failure_reason"
+        f" FROM documents{WITH_NEWEST_JOB}"
         f" WHERE {' AND '.join(conditions)} ORDER BY documents.id DESC LIMIT %s",
         parameters,
     ).fetchall()
     summaries = []
-    for document_id, file_name, uploaded_at, state, status in rows:
+    for row in rows:
         summaries.append(
             UploadSummary(
-                id=document_id,
-                file_name=file_name,
-                uploaded_at=uploaded_at,
-                state=state,
-                status=status,
+                id=row[0],
+                file_name=row[1],
+                uploaded_at=row[2],
+                state=row[3],
+                status=row[4],
+                failure_reason=row[5],
             )
         )
     return summaries

@@ -2,7 +2,7 @@
 
 from dataclasses import dataclass
 from datetime import date
-from typing import Annotated, Any
+from typing import Annotated, Any, Literal
 from uuid import UUID
 
 import pypdfium2
@@ -28,6 +28,7 @@ from docintel.storage.uploads import (
     ClauseCount,
     DayLimitError,
     NoServiceRunError,
+    NotFailedError,
     Upload,
     UploadSummary,
     add_upload,
@@ -35,6 +36,7 @@ from docintel.storage.uploads import (
     list_uploads,
     read_pdf,
     read_upload,
+    retry_upload,
 )
 
 # CUAD's largest PDF is 3.7 MB and 154 pages; a 300-page scan is about 24 MB.
@@ -183,6 +185,28 @@ def get_pdf(document_id: UUID, client_id: ClientId, reached: Reached) -> Respons
     return Response(pdf, media_type="application/pdf", headers=headers)
 
 
+@router.post("/documents/{document_id}/retry", status_code=status.HTTP_202_ACCEPTED)
+def retry_document(document_id: UUID, client_id: ClientId, reached: Reached) -> Upload:
+    """Queues a document whose job failed again. It is not counted as an upload."""
+    with reached.pool.connection() as connection:
+        try:
+            found = retry_upload(connection, client_id, document_id)
+        except NoServiceRunError as error:
+            raise HTTPException(
+                status.HTTP_503_SERVICE_UNAVAILABLE,
+                "Nothing is queued now: no service run is open.",
+            ) from error
+        except NotFailedError as error:
+            raise HTTPException(
+                status.HTTP_409_CONFLICT,
+                "Only a document whose job failed can be sent again.",
+            ) from error
+        upload = read_upload(connection, client_id, document_id)
+    if not found or upload is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "No such document.")
+    return upload
+
+
 @router.patch("/documents/{document_id}/fields/{field_name}")
 def correct_field(
     document_id: UUID,
@@ -249,11 +273,17 @@ def list_documents(
     governing_law: str | None = None,
     clause: str | None = None,
     expiring_before: date | None = None,
+    party: str | None = None,
+    record_status: Annotated[
+        Literal["valid", "needs_review", "reviewed"] | None, Query(alias="status")
+    ] = None,
+    state: Literal["queued", "running", "succeeded", "failed"] | None = None,
 ) -> DocumentPage:
     """A page of the client's documents, newest first, that match every filter given.
 
-    `governing_law` matches a part of the answer, in any case: "new york" finds
-    "State of New York". `clause` keeps the records that find it present.
+    `governing_law` and `party` match a part of the answer, in any case: "new
+    york" finds "State of New York". `clause` keeps the records that find it
+    present. `status` is the record's, `state` the job's: `failed` lists failures.
     """
     if clause is not None and clause not in CLAUSE_FIELD_NAMES:
         raise HTTPException(
@@ -269,6 +299,9 @@ def list_documents(
             governing_law,
             clause,
             expiring_before,
+            party,
+            record_status,
+            state,
         )
     page = found[:limit]
     next_after = None

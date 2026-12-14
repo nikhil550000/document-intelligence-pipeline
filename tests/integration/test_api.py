@@ -27,7 +27,7 @@ from docintel.config import Settings
 from docintel.parsing.pdfium import PARSER_NAME
 from docintel.pipeline import store_contract
 from docintel.storage.clients import add_client, create_key, revoke_key
-from docintel.storage.jobs import claim_job, mark_succeeded
+from docintel.storage.jobs import claim_job, mark_failed, mark_succeeded
 from docintel.storage.runs import close_service_run
 from docintel.telemetry import JsonFormatter
 
@@ -868,3 +868,151 @@ def test_a_client_reads_only_its_own_pdf(
     assert api.get(unknown, headers=firm_a).status_code == 404
     api.delete(f"/v1/documents/{document_id}", headers=firm_a)
     assert api.get(address, headers=firm_a).status_code == 404
+
+
+def failed_upload(
+    api: TestClient, connection: psycopg.Connection, headers: Headers, pdf: bytes
+) -> str:
+    """Uploads a PDF whose job then fails for good, and returns its id."""
+    document_id: str = upload(api, headers, pdf).json()["id"]
+    job = claim_job(connection, timedelta(hours=1), CODE)
+    assert job is not None
+    mark_failed(connection, job, "no text read by pdfium", try_again=False)
+    return document_id
+
+
+def test_the_list_finds_a_party_a_review_queue_and_failures(
+    api: TestClient,
+    connection: psycopg.Connection,
+    database_url: str,
+    s3_client: "S3Client",
+    bucket: str,
+    empty_record: dict[str, Any],
+    pdf_of_pages: Callable[[list[str]], bytes],
+) -> None:
+    """Party, record status and job state, with the others and page by page."""
+    open_service_run(connection)
+    firm_a = headers_of(connection, "firm-a")
+    failed_id = failed_upload(api, connection, firm_a, pdf_of_pages(["Wrenfield"]))
+    parties = {
+        "Zephyrcorp": ["Zephyrcorp Inc.", "Equifax Inc."],
+        "Quillworks": ["Quillworks LLC"],
+        "Ambertide": ["Equifax Holdings"],
+    }
+    records = {}
+    ids = {failed_id: "Wrenfield"}
+    for word, names in parties.items():
+        record = json.loads(json.dumps(empty_record))
+        record["parties"] = {"evidence": [{"text": word}], "names": names}
+        records[word] = record
+        uploaded = upload(api, firm_a, pdf_of_pages([word]), file_name=f"{word}.pdf")
+        ids[uploaded.json()["id"]] = word
+    # A quote not in the contract sends Quillworks to review.
+    records["Quillworks"]["non_compete"] = {
+        "evidence": [{"text": "Nothing like this is in the contract"}],
+        "present": True,
+    }
+    work_until_jobs_end(
+        connection, database_url, s3_client, bucket, answers_by_word(records)
+    )
+
+    def listed(**filters: str) -> list[str]:
+        page = api.get("/v1/documents", headers=firm_a, params=filters).json()
+        return [ids[document["id"]] for document in page["documents"]]
+
+    assert listed(party="EQUIFAX") == ["Ambertide", "Zephyrcorp"]
+    assert listed(status="needs_review") == ["Quillworks"]
+    assert listed(status="valid", party="quill") == []
+    assert listed(state="failed") == ["Wrenfield"]
+    assert listed(state="succeeded", party="equifax") == ["Ambertide", "Zephyrcorp"]
+    rows = api.get("/v1/documents", headers=firm_a).json()["documents"]
+    reasons = {ids[row["id"]]: row["failure_reason"] for row in rows}
+    assert reasons["Wrenfield"] == "no text read by pdfium"
+    assert reasons["Zephyrcorp"] is None
+    for wrong in [{"status": "failed"}, {"state": "done"}]:
+        refused = api.get("/v1/documents", headers=firm_a, params=wrong)
+        assert refused.status_code == 422
+
+    first = api.get(
+        "/v1/documents", headers=firm_a, params={"party": "equifax", "limit": 1}
+    ).json()
+    second = api.get(
+        "/v1/documents",
+        headers=firm_a,
+        params={"party": "equifax", "limit": 1, "after": first["next_after"]},
+    ).json()
+    assert [ids[row["id"]] for row in first["documents"]] == ["Ambertide"]
+    assert [ids[row["id"]] for row in second["documents"]] == ["Zephyrcorp"]
+    assert second["next_after"] is None
+
+
+def test_a_failed_document_is_queued_again_and_answered(
+    api: TestClient,
+    connection: psycopg.Connection,
+    database_url: str,
+    s3_client: "S3Client",
+    bucket: str,
+    empty_record: dict[str, Any],
+    pdf_of_pages: Callable[[list[str]], bytes],
+) -> None:
+    """In the run that failed it, with its attempts reset; not an upload of the day."""
+    open_service_run(connection)
+    # One upload a day: the retry is not refused by it.
+    firm_a = headers_of(connection, "firm-a", uploads_per_day=1)
+    document_id = failed_upload(api, connection, firm_a, pdf_of_pages(["Zephyrcorp"]))
+
+    retried = api.post(f"/v1/documents/{document_id}/retry", headers=firm_a)
+
+    assert retried.status_code == 202
+    assert retried.json()["state"] == "queued"
+    assert retried.json()["record"] is None
+    job = connection.execute(
+        "SELECT state, attempt, failure_reason FROM jobs"
+    ).fetchall()
+    assert job == [("queued", 0, None)]
+    assert count_rows(connection, "extractions") == 0
+    events = connection.execute(
+        "SELECT event, reason FROM audit_events WHERE document_id = %s ORDER BY id",
+        (document_id,),
+    ).fetchall()
+    assert events[-2:] == [
+        ("failed", "no text read by pdfium"),
+        ("queued_again", "asked again by the client"),
+    ]
+    provider = FakeProvider(lambda request: response(json.dumps(empty_record)))
+    work_until_jobs_end(connection, database_url, s3_client, bucket, provider)
+    answered = api.get(f"/v1/documents/{document_id}", headers=firm_a).json()
+    assert answered["state"] == "succeeded"
+    assert answered["status"] == "valid"
+
+
+def test_a_retry_goes_to_the_open_run_and_only_after_a_failure(
+    api: TestClient,
+    connection: psycopg.Connection,
+    pdf_of_pages: Callable[[list[str]], bytes],
+) -> None:
+    """A job failed in a closed run gets one in the open run; others are refused."""
+    first_run = open_service_run(connection)
+    firm_a = headers_of(connection, "firm-a")
+    firm_b = headers_of(connection, "firm-b")
+    failed_id = failed_upload(api, connection, firm_a, pdf_of_pages(["Zephyrcorp"]))
+    queued_id = upload(api, firm_a, pdf_of_pages(["Quillworks"])).json()["id"]
+
+    assert (
+        api.post(f"/v1/documents/{queued_id}/retry", headers=firm_a).status_code == 409
+    )
+    other = api.post(f"/v1/documents/{failed_id}/retry", headers=firm_b)
+    assert other.status_code == 404
+    close_service_run(connection)
+    no_run = api.post(f"/v1/documents/{failed_id}/retry", headers=firm_a)
+    assert no_run.status_code == 503
+    second_run = open_service_run(connection)
+
+    retried = api.post(f"/v1/documents/{failed_id}/retry", headers=firm_a)
+
+    assert retried.status_code == 202
+    jobs = connection.execute(
+        "SELECT run_id, state FROM jobs WHERE document_id = %s ORDER BY id",
+        (failed_id,),
+    ).fetchall()
+    assert jobs == [(first_run, "failed"), (second_run, "queued")]

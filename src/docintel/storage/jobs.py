@@ -272,6 +272,27 @@ def end_attempt(
     complete_run_if_ended(connection, job.run_id)
 
 
+def queue_failed_again(
+    connection: psycopg.Connection[TupleRow], job: Job, reason: str
+) -> None:
+    """Queues a failed job again, with its attempts reset, at a person's request.
+
+    Its failed answer goes, as a run holds one answer per document; the audit
+    rows keep that it failed, and why.
+    """
+    connection.execute(
+        "DELETE FROM extractions WHERE run_id = %s AND document_id = %s"
+        " AND status = 'failed'",
+        (job.run_id, job.document_id),
+    )
+    connection.execute(
+        "UPDATE jobs SET state = 'queued', attempt = 0, failure_reason = NULL,"
+        " finished_at = NULL, available_at = now() WHERE id = %s",
+        (job.id,),
+    )
+    add_event(connection, "queued_again", job, reason)
+
+
 def complete_run_if_ended(
     connection: psycopg.Connection[TupleRow], run_id: UUID
 ) -> None:
