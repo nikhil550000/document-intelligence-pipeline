@@ -59,8 +59,8 @@ jobs:
       - run: npm ci
       - run: npm run lint
       - run: npm test
-      # Type checks, then builds.
-      - run: npm run build
+      # Type check, build and exercise the result in the runner's Chrome.
+      - run: npm run test:browser
 
   # Tests that need the real dataset or the services run here, and nowhere skip.
   checks-with-data-and-services:

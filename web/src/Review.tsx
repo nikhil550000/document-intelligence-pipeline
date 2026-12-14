@@ -254,8 +254,9 @@ export default function Review({
             <span className="hint">
               {upload.flagged.length > 0
                 ? `${flaggedFields.size} ${flaggedFields.size === 1 ? "answer" : "answers"} flagged for a person to check`
-                : "Nothing flagged"}
+                : "No flags"}
               {upload.corrected.length > 0 && `, ${upload.corrected.length} corrected`}
+              {upload.flagged.length === 0 && ". Check for missed clauses."}
             </span>
             {confirmingDelete ? (
               <span className="delete-confirm">
@@ -352,7 +353,7 @@ export default function Review({
                       <button className="primary" onClick={() => save(name, modelValue)}>
                         Confirm {corrected ? "the model's answer" : "this answer"}
                       </button>
-                      <Editor key={name} kind={kind} value={value} onSave={(corrected) => save(name, corrected)} />
+                      <Editor key={JSON.stringify(value)} kind={kind} value={value} onSave={(corrected) => save(name, corrected)} />
                     </div>
                     {saveProblem !== null && <p className="problem">{saveProblem}</p>}
                   </div>
@@ -448,7 +449,7 @@ function EvidenceNote({ quote, finding }: { quote: Quote; finding: Finding | nul
   if (finding.kind === "unmarked") {
     return (
       <div className="note-box">
-        Found on page {quote.page}; it could not be marked exactly:
+        Could not verify this quote on the cited page ({quote.page}). Check the PDF.
         <blockquote>{quote.text}</blockquote>
       </div>
     );

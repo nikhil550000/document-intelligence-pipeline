@@ -30,6 +30,7 @@ describe("findQuote", () => {
     ];
 
     const finding = findQuote("may assign this Agreement", pages);
+    expect(findQuote("this Agreement without consent", pages)).toEqual({ kind: "unmarked" });
 
     expect(finding).toEqual({
       kind: "marked",

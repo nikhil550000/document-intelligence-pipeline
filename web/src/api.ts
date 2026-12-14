@@ -82,6 +82,11 @@ export class ApiError extends Error {
 
 // For this tab only: kept through a reload, gone when the tab is closed.
 const KEY_NAME = "docintel-key";
+let session = new AbortController();
+
+export function sessionSignal(): AbortSignal {
+  return session.signal;
+}
 
 export function savedKey(): string | null {
   return sessionStorage.getItem(KEY_NAME);
@@ -92,6 +97,8 @@ export function saveKey(key: string): void {
 }
 
 export function forgetKey(): void {
+  session.abort();
+  session = new AbortController();
   sessionStorage.removeItem(KEY_NAME);
 }
 
@@ -99,7 +106,7 @@ export function forgetKey(): void {
 async function send(path: string, init: RequestInit = {}): Promise<Response> {
   const headers = new Headers(init.headers);
   headers.set("Authorization", `Bearer ${savedKey() ?? ""}`);
-  const response = await fetch(path, { ...init, headers });
+  const response = await fetch(path, { ...init, headers, signal: session.signal });
   if (!response.ok) {
     throw new ApiError(response.status, await reasonOf(response), retryAfterOf(response));
   }

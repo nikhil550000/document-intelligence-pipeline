@@ -17,8 +17,8 @@ export type Sent = { key: number; file: File; outcome: Outcome };
 
 export type Filters = Record<string, string>;
 
-// 12 of a client's 60 requests a minute, while a listed contract is being answered.
-const SECONDS_BETWEEN_ASKS = 5;
+// Allow about 20 automatic requests per minute across all visible pages.
+const SECONDS_PER_PAGE = 3;
 
 export const NO_FILTERS: Filters = {
   party: "",
@@ -80,8 +80,10 @@ export default function Contracts({
   const [clauses, setClauses] = useState<ClauseCount[]>([]);
   const [exporting, setExporting] = useState(false);
 
-  // Each file sent changes the list, so it is read again when one is done.
-  const sentDone = sent.filter((item) => item.outcome.kind !== "waiting" && item.outcome.kind !== "sending").length;
+  // Refresh when the batch finishes, instead of once per PDF.
+  const sentDone = sent.some((item) => item.outcome.kind === "waiting" || item.outcome.kind === "sending")
+    ? 0
+    : sent.length;
 
   useEffect(() => {
     readTotals().then(
@@ -94,26 +96,27 @@ export default function Contracts({
     let stopped = false;
     let timer: number | undefined;
     async function read() {
+      const delay = Math.max(5, pages * SECONDS_PER_PAGE);
       try {
         let found: UploadSummary[] = [];
         let after: string | null = null;
         // Every page shown is read again, so a row further down follows its job too.
         for (let page = 0; page < pages; page++) {
           const read = await listDocuments(given(filters), after);
+          if (stopped) {
+            return;
+          }
           found = found.concat(read.documents);
           after = read.next_after;
           if (after === null) {
             break;
           }
         }
-        if (stopped) {
-          return;
-        }
         setRows(found);
         setNextAfter(after);
         setProblem(null);
         if (found.some((row) => row.state === "queued" || row.state === "running")) {
-          timer = window.setTimeout(read, SECONDS_BETWEEN_ASKS * 1000);
+          timer = window.setTimeout(read, delay * 1000);
         }
       } catch (error) {
         if (stopped) {
@@ -124,7 +127,8 @@ export default function Contracts({
           return;
         }
         setProblem(error instanceof ApiError ? error.message : "The service could not be reached.");
-        timer = window.setTimeout(read, SECONDS_BETWEEN_ASKS * 1000);
+        const retryAfter = error instanceof ApiError ? error.retryAfter : null;
+        timer = window.setTimeout(read, Math.max(delay, retryAfter ?? 0) * 1000);
       }
     }
     read();

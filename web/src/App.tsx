@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 
-import { ApiError, forgetKey, getDocument, saveKey, savedKey, uploadPdf, type Upload } from "./api";
+import { ApiError, forgetKey, getDocument, saveKey, savedKey, sessionSignal, uploadPdf, type Upload } from "./api";
 import Contracts, { NO_FILTERS, type Filters, type Sent } from "./Contracts";
 import Portfolio from "./Portfolio";
 import Review from "./Review";
@@ -29,7 +29,28 @@ function addressOf(place: Place): string {
 
 /** The page: the client's key, then its contracts and portfolio, each contract reviewed beside its PDF. */
 export default function App() {
-  const [key, setKey] = useState(savedKey());
+  const [key, setKey] = useState(savedKey);
+  const signOut = useCallback(() => {
+    forgetKey();
+    window.history.replaceState(null, "", "/");
+    setKey(null);
+  }, []);
+  if (key === null) {
+    return (
+      <Welcome
+        onKey={(entered) => {
+          saveKey(entered);
+          setKey(entered);
+        }}
+      />
+    );
+  }
+  return <Workspace signOut={signOut} />;
+}
+
+// Signing out unmounts all of this client's files, filters and review state together.
+function Workspace({ signOut }: { signOut: () => void }) {
+  const session = sessionSignal();
   const [place, setPlace] = useState(placeInAddress());
   // Kept here, so a count opened in the portfolio filters the list.
   const [filters, setFilters] = useState<Filters>(NO_FILTERS);
@@ -63,23 +84,23 @@ export default function App() {
     go({ view: "contracts" });
   }
 
-  // The same function on every render, so what depends on it is not started again.
-  const signOut = useCallback(() => {
-    forgetKey();
-    setKey(null);
-  }, []);
-
   function setOutcome(itemKey: number, outcome: Outcome) {
     setSent((current) => current.map((item) => (item.key === itemKey ? { ...item, outcome } : item)));
   }
 
   function queue(item: Sent) {
     sending.current = sending.current.then(async () => {
+      if (session.aborted) {
+        return;
+      }
       setOutcome(item.key, { kind: "sending" });
       try {
         const { upload, queued } = await uploadPdf(item.file);
         setOutcome(item.key, sentOutcome(upload.id, queued));
       } catch (error) {
+        if (session.aborted) {
+          return;
+        }
         setOutcome(item.key, failedOutcome(error));
         if (error instanceof ApiError && error.status === 401) {
           signOut();
@@ -99,16 +120,6 @@ export default function App() {
     queue(item);
   }
 
-  if (key === null) {
-    return (
-      <Welcome
-        onKey={(entered) => {
-          saveKey(entered);
-          setKey(entered);
-        }}
-      />
-    );
-  }
   const onPortfolio = place.view === "portfolio";
   return (
     <>
@@ -181,10 +192,10 @@ function Welcome({ onKey }: { onKey: (key: string) => void }) {
     <main className="welcome">
       <section className="welcome-text">
         <Wordmark />
-        <h1>Every answer comes with the page it was read from.</h1>
+        <h1>Review contract terms beside the original PDF.</h1>
         <p className="lede">
           Send contracts as PDFs. Each is read for 41 fields: the parties, its dates, the governing law and 33 kinds
-          of clause. Every answer carries the words it rests on, marked on the page, for you to confirm or correct.
+          of clause. Check the cited passages and correct the answers. A clause can be missed even when all checks pass.
         </p>
         <form
           className="key-form"

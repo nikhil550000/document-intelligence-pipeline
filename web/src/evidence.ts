@@ -58,7 +58,7 @@ export function findQuote(quote: string, pages: PageText[]): Finding {
   const wanted = comparable(quote);
   const start = joined.indexOf(wanted);
   // An empty quote would be found everywhere.
-  if (wanted === "" || start === -1) {
+  if (wanted === "" || start === -1 || letters[start].pageNumber !== pages[0].pageNumber) {
     return { kind: "unmarked" };
   }
 
