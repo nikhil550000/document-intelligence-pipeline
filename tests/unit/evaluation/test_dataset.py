@@ -7,12 +7,38 @@ from pathlib import Path
 import pytest
 
 from docintel.evaluation.dataset import (
+    CUAD_ARCHIVE_NAME,
+    CUAD_FOLDER_NAME,
     ChecksumError,
     UnsafeArchiveError,
     check_md5,
+    ensure_dataset,
     md5_of_file,
     unpack_archive,
 )
+
+
+def test_retry_restores_missing_files_without_overwriting_existing_ones(
+    tmp_path: Path,
+) -> None:
+    """An interrupted download can leave the directory but no answer file."""
+    path = tmp_path / CUAD_ARCHIVE_NAME
+    with zipfile.ZipFile(path, "w") as archive:
+        archive.writestr("contract.pdf", "original")
+        archive.writestr("master_clauses.csv", "answers")
+    folder = tmp_path / CUAD_FOLDER_NAME
+    folder.mkdir()
+    (folder / "contract.pdf").write_text("my copy!")
+    checksum = md5_of_file(path)
+
+    assert ensure_dataset(tmp_path, expected_md5=checksum)
+    assert (folder / "master_clauses.csv").read_text() == "answers"
+    assert (folder / "contract.pdf").read_text() == "my copy!"
+    assert not ensure_dataset(tmp_path, expected_md5=checksum)
+    (folder / "contract.pdf").write_text("short")
+    with pytest.raises(ValueError, match="Unexpected size"):
+        ensure_dataset(tmp_path, expected_md5=checksum)
+    assert (folder / "contract.pdf").read_text() == "short"
 
 
 def test_md5_of_known_file(tmp_path: Path) -> None:

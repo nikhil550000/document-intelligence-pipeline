@@ -42,8 +42,8 @@ def check_md5(path: Path, expected_md5: str) -> None:
         )
 
 
-def unpack_archive(archive_path: Path, target_folder: Path) -> None:
-    """Unpacks a zip archive, refusing any entry that lands outside the folder.
+def unpack_archive(archive_path: Path, target_folder: Path) -> bool:
+    """Unpack missing files and return whether any were restored.
 
     Raises:
         UnsafeArchiveError: An entry path leads outside `target_folder`. Nothing
@@ -52,14 +52,22 @@ def unpack_archive(archive_path: Path, target_folder: Path) -> None:
     target_root = target_folder.resolve()
     with zipfile.ZipFile(archive_path) as archive:
         # Check every entry first so an unsafe archive leaves no partial output.
-        for entry_name in archive.namelist():
-            destination = (target_root / entry_name).resolve()
+        missing = []
+        for entry in archive.infolist():
+            destination = (target_root / entry.filename).resolve()
             if not destination.is_relative_to(target_root):
                 raise UnsafeArchiveError(
-                    f"Archive entry {entry_name!r} would be written outside "
+                    f"Archive entry {entry.filename!r} would be written outside "
                     f"{target_folder}."
                 )
-        archive.extractall(target_root)
+            if not destination.exists():
+                missing.append(entry)
+            elif not entry.is_dir() and destination.stat().st_size != entry.file_size:
+                raise ValueError(
+                    f"Unexpected size for {destination}. Move it aside and retry."
+                )
+        archive.extractall(target_root, members=missing)
+        return bool(missing)
 
 
 def download_file(url: str, destination: Path) -> None:
@@ -104,8 +112,4 @@ def ensure_dataset(
         partial_path.replace(archive_path)
         did_something = True
 
-    if not unpacked_folder.exists():
-        unpack_archive(archive_path, unpacked_folder)
-        did_something = True
-
-    return did_something
+    return unpack_archive(archive_path, unpacked_folder) or did_something
