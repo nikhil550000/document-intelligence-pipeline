@@ -6,6 +6,7 @@ import uuid
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from datetime import timedelta
+from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 import httpx2
@@ -24,6 +25,7 @@ from worker_runs import (
 
 from docintel.api.app import make_app
 from docintel.config import Settings
+from docintel.importing import count_submissions, import_folder
 from docintel.parsing.pdfium import PARSER_NAME
 from docintel.pipeline import store_contract
 from docintel.storage.clients import add_client, create_key, revoke_key
@@ -1016,3 +1018,67 @@ def test_a_retry_goes_to_the_open_run_and_only_after_a_failure(
         (failed_id,),
     ).fetchall()
     assert jobs == [(first_run, "failed"), (second_run, "queued")]
+
+
+def test_a_folder_is_imported_once_however_often_it_is_sent(
+    api: TestClient,
+    connection: psycopg.Connection,
+    pdf_of_pages: Callable[[list[str]], bytes],
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Files are counted apart from documents; sending again queues nothing twice."""
+    open_service_run(connection)
+    api.headers.update(headers_of(connection, "firm-a"))
+    # Names in lower case, so they are sent in the same order on every system.
+    for word in ["ambertide", "quillworks", "zephyrcorp"]:
+        (tmp_path / f"{word}.pdf").write_bytes(pdf_of_pages([word]))
+    (tmp_path / "copies").mkdir()
+    (tmp_path / "copies" / "zephyrcorp again.pdf").write_bytes(
+        pdf_of_pages(["zephyrcorp"])
+    )
+    (tmp_path / "notes.pdf").write_text("Not a PDF, whatever its name says.")
+
+    # The network goes down after the first two files: ambertide and the copy.
+    post = api.post
+    sent = []
+
+    def post_until_cut(*args: Any, **kwargs: Any) -> httpx2.Response:
+        sent.append(args)
+        if len(sent) > 2:
+            raise httpx2.ConnectError("the network went down")
+        return post(*args, **kwargs)
+
+    monkeypatch.setattr(api, "post", post_until_cut)
+    cut = count_submissions(list(import_folder(api, tmp_path)))
+    assert cut.outcomes == {"new": 2, "reused": 0, "rejected": 0, "unresolved": 3}
+    monkeypatch.setattr(api, "post", post)
+
+    again = list(import_folder(api, tmp_path))
+    outcomes = {submission.path.name: submission.outcome for submission in again}
+    assert outcomes == {
+        "ambertide.pdf": "reused",
+        "zephyrcorp again.pdf": "reused",
+        "notes.pdf": "rejected",
+        "quillworks.pdf": "new",
+        "zephyrcorp.pdf": "reused",
+    }
+    totals = count_submissions(again)
+    assert totals.files == 5
+    assert totals.documents == 3
+    assert count_rows(connection, "documents") == 3
+    assert count_rows(connection, "jobs") == 3
+
+    first = count_submissions(list(import_folder(api, tmp_path)))
+    assert first.outcomes == {"new": 0, "reused": 4, "rejected": 1, "unresolved": 0}
+    assert count_rows(connection, "jobs") == 3
+
+    original = next(s for s in again if s.path.name == "quillworks.pdf")
+    (tmp_path / "quillworks.pdf").write_bytes(pdf_of_pages(["quillworks, amended"]))
+    changed = count_submissions(list(import_folder(api, tmp_path)))
+    assert changed.jobs_queued == 1
+    assert count_rows(connection, "documents") == 4
+    assert count_rows(connection, "jobs") == 4
+    kept = api.get(f"/v1/documents/{original.document_id}")
+    assert kept.status_code == 200
+    assert kept.json()["file_name"] == "quillworks.pdf"

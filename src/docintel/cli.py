@@ -2,6 +2,7 @@
 
 import hashlib
 import logging
+import os
 import signal
 import subprocess
 import threading
@@ -14,6 +15,7 @@ from pathlib import Path
 from uuid import UUID
 
 import duckdb
+import httpx2
 import psycopg
 import typer
 import uvicorn
@@ -68,6 +70,7 @@ from docintel.evaluation.validation_report import (
 from docintel.extraction.client import make_sdk
 from docintel.extraction.merge import merge_stored_records
 from docintel.extraction.prices import PRICES_PATH, read_price_list, read_prices
+from docintel.importing import KeyRefusedError, count_submissions, import_folder
 from docintel.parsing import pdfium
 from docintel.parsing.parsers import parser_version
 from docintel.parsing.scanned_copy import SETTINGS, make_scanned_copy
@@ -774,6 +777,45 @@ def api(
     log_as_json()
     # No log configuration of uvicorn's own, so its lines are written as JSON too.
     uvicorn.run(make_app(Settings()), host=host, port=port, log_config=None)
+
+
+@app.command("import")
+def import_pdfs(
+    folder: Path,
+    api_address: str = typer.Option(
+        "http://127.0.0.1:8000", "--api", help="The API's address."
+    ),
+) -> None:
+    """Send a folder's PDFs, subfolders included, through the API.
+
+    Files sent before queue nothing. The client's key is read from
+    DOCINTEL_API_KEY.
+    """
+    # From the environment only: an option would leave the key in the shell's
+    # history and in the list of running processes.
+    key = os.environ.get("DOCINTEL_API_KEY")
+    if not key:
+        typer.echo("Set DOCINTEL_API_KEY to the client's key.")
+        raise typer.Exit(code=1)
+    headers = {"Authorization": f"Bearer {key}"}
+    submissions = []
+    # A 25 MB PDF on a slow connection takes a while to send.
+    with httpx2.Client(base_url=api_address, headers=headers, timeout=120) as http:
+        try:
+            for submission in import_folder(http, folder):
+                submissions.append(submission)
+                about = submission.document_id or submission.reason
+                typer.echo(f"{submission.outcome:<11}{submission.path}  {about}")
+        except KeyRefusedError as error:
+            typer.echo(f"The key was refused: {error} Nothing more was sent.")
+            raise typer.Exit(code=1) from error
+    totals = count_submissions(submissions)
+    outcomes = ", ".join(f"{count} {name}" for name, count in totals.outcomes.items())
+    typer.echo(f"Files sent: {totals.files} ({outcomes})")
+    typer.echo(f"Documents they came to: {totals.documents}")
+    typer.echo(f"Jobs queued: {totals.jobs_queued}")
+    if totals.outcomes["unresolved"] > 0:
+        typer.echo("Import the folder again to send the unresolved files.")
 
 
 @app.command("worker")

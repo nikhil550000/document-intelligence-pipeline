@@ -10,6 +10,7 @@ dependencies = [
     "boto3>=1.44.9",
     "duckdb>=2.0.1",
     "fastapi>=0.168.0",
+    "httpx2>=2.16.2",
     "openai>=3.57.0",
     "opentelemetry-exporter-otlp-proto-http>=1.45.2",
     "opentelemetry-sdk>=1.45.2",
