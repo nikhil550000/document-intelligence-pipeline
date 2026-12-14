@@ -33,6 +33,7 @@ Where it is weak ([error analysis](reports/pdfium-deepseek-flash-test-01a24ea7-a
 - Python 3.13 (installed on the machine, not only through uv)
 - [uv](https://docs.astral.sh/uv/)
 - Docker, with Docker Compose
+- Node 26 with npm, for the browser client
 - About 500 MB of free disk space for the dataset
 
 ### Set up
@@ -138,11 +139,11 @@ curl -H "Authorization: Bearer $KEY" http://localhost:8000/v1/documents/<id>
 
 An upload is answered at once with the document's id and the state of its job (`queued`, `running`, `succeeded` or `failed`), and a worker answers it later. Asked for again, the document then has its record, the record's status, and the fields flagged for review with the problems found in them. The file must open as a PDF (else 415) of at most 25 MB and 300 pages (else 413), and while no service run is open an upload is refused with 503; nothing is stored for a file refused. The same file again from the same client returns what is stored for it and queues nothing. With `?force=true` it is queued again, unless the open service run already has a job for it, whose answer would be the same, from the cache.
 
-`GET /v1/documents` lists a client's documents, newest first, 50 to a page (`limit`; the next page starts `after` the page's `next_after`). Its filters: `governing_law`, which matches a part of the answer in any case, so `new york` finds `State of New York`; `clause`, a clause type the record finds present, such as `non_compete`; and `expiring_before`, a date. `GET /v1/analytics/clauses` counts, for each clause type, the client's answered contracts that contain it.
+`GET /v1/documents` lists a client's documents, newest first, 50 to a page (`limit`; the next page starts `after` the page's `next_after`). Its filters: `governing_law`, which matches a part of the answer in any case, so `new york` finds `State of New York`; `clause`, a clause type the record finds present, such as `non_compete`; and `expiring_before`, a date. `GET /v1/analytics/clauses` counts, for each clause type, the client's answered contracts that contain it. `GET /v1/documents/{id}/pdf` returns the PDF as it was uploaded, to the client that uploaded it only, and asks every cache not to keep it.
 
 A client sees only its own documents: another client's document is 404, as an id that does not exist. A client may make 60 requests a minute and 100 uploads in any 24 hours, unless `client add` is given `--requests-per-minute` and `--uploads-per-day`; over either, the answer is 429 with `Retry-After`. Requests are counted in Redis. If Redis cannot be reached, requests are served without that count, while the daily count, taken from Postgres, still holds. `docker compose logs api` shows one JSON line for each request: its method, path, status, time and client, with no text from a contract and no file name. `uv run docintel api` serves the API outside Docker.
 
-A reviewer corrects a field with `PATCH /v1/documents/{id}/fields/{field}` and a JSON body `{"value": ...}`, in the form the record holds it: `true` for a clause, `"2024-01-31"` or `"perpetual"` for an expiration date, `{"amount": 30, "unit": "days"}` for a duration, a list of names for the parties. The value is checked as the model's own answer is (a date that is not a date is 422, and nothing is stored). The correction is stored apart, with the model's value beside it, so the model's answer is never lost; the record then shows the corrected value and lists the field in `corrected`. Sending the model's own value confirms a field. A record sent to review becomes `reviewed` once each flagged field is corrected or confirmed. `DELETE /v1/documents/{id}` removes the document, its record, corrections and jobs, and its PDF, text and cached answers from the object store, except what another document of the same file still uses; it is refused with 409 while a worker is answering the document. Audit rows stay, and name no value from the contract.
+A reviewer corrects a field with `PATCH /v1/documents/{id}/fields/{field}` and a JSON body `{"value": ...}`, in the form the record holds it: `true` for a clause, `"2024-01-31"` or `"perpetual"` for an expiration date, `{"amount": 30, "unit": "days"}` for a duration, a list of names for the parties. The value is checked as the model's own answer is (a date that is not a date is 422, and nothing is stored). The correction is stored apart, with the model's value beside it, so the model's answer is never lost; the record then shows the corrected value, lists the field in `corrected`, and gives the model's own value in `model_answers`. Sending the model's own value confirms a field. A record sent to review becomes `reviewed` once each flagged field is corrected or confirmed. `DELETE /v1/documents/{id}` removes the document, its record, corrections and jobs, and its PDF, text and cached answers from the object store, except what another document of the same file still uses; it is refused with 409 while a worker is answering the document. Audit rows stay, and name no value from the contract.
 
 A session against Compose, with a service run open, two clients' keys in `$KEY_A` and `$KEY_B`, and the first pages of two CUAD contracts and a scan-style copy of one:
 
@@ -176,6 +177,24 @@ $ curl -X DELETE -H "Authorization: Bearer $KEY_A" http://localhost:8000/v1/docu
 ```
 
 The three uploads were answered at once (0.07 to 0.29 seconds). The two PDFs with text were read by PDFium and answered in about 5 seconds; the scan was read by Docling in `scan-worker`, in 60 seconds for three pages. DeepSeek V4.1 Flash answered all three for $0.0093 together. After the deletion no row of that document is left but its audit rows (`queued`, `started`, `succeeded`, `deleted`), and its PDF, text and response are gone from the object store.
+
+### Review a contract in a browser
+
+The browser client in `web/` (React and TypeScript, built with Vite) uses the same API. With the API running as above, in `web/`:
+
+```sh
+npm ci
+npm run build
+npm run preview
+```
+
+Open http://localhost:4173 and enter a client's key. The preview server forwards `/v1` to the API on port 8000, so the page and the API share one address, and it sends a Content-Security-Policy that lets the page load scripts and send requests to its own address only. `npm run dev` serves the same page with live reload while it is being changed, without that policy, as live reload needs an inline script.
+
+Upload a PDF, and the page follows its job until it is answered. The PDF is then shown beside its record, flagged fields first. Selecting a field shows the model's quotes; selecting a quote opens its page and marks its words, found as the server's check finds them: letters and digits only, case ignored. When a quote cannot be marked, the page says why: the page is a scanned image, the quote's letters are not on the page as the PDF reader reads it, or the quote was not found in the contract at all. A field is confirmed with the model's answer, or corrected with an input of its kind; a corrected field shows the model's answer beside it, and its quotes stay labelled as the model's evidence.
+
+The key is kept for the browser tab only (`sessionStorage`) and sent only in the request's header, never in an address. Any script running on the page could read it, which is why the page loads none from another address. A deployment open to other people would have them sign in instead, so that the browser holds only a cookie that scripts cannot read.
+
+`npm run lint`, `npm test` and `npm run build`, which type checks first, are the client's checks; CI runs them.
 
 ### Extract the records
 
