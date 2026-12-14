@@ -16,3 +16,7 @@ dist/
 
 # Downloaded dataset, too large to commit and licensed separately
 /data/
+
+# The browser client's packages and build
+/web/node_modules/
+/web/dist/

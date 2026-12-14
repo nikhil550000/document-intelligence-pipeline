@@ -1,0 +1,174 @@
+body {
+  margin: 0;
+  font-family: system-ui, sans-serif;
+  color: #1a1a1a;
+  background: #f4f4f2;
+}
+
+header {
+  display: flex;
+  gap: 1rem;
+  align-items: center;
+  padding: 0.6rem 1rem;
+  background: #fff;
+  border-bottom: 1px solid #ddd;
+}
+
+header strong {
+  margin-right: auto;
+}
+
+button {
+  font: inherit;
+  cursor: pointer;
+}
+
+.panel {
+  max-width: 32rem;
+  margin: 2rem auto;
+  padding: 1rem;
+  background: #fff;
+  display: flex;
+  flex-direction: column;
+  gap: 0.8rem;
+}
+
+label {
+  display: flex;
+  flex-direction: column;
+  gap: 0.3rem;
+}
+
+.note {
+  color: #555;
+  font-size: 0.9rem;
+}
+
+.problem {
+  color: #a1260d;
+}
+
+.review {
+  display: grid;
+  grid-template-columns: 760px 1fr;
+  gap: 1rem;
+  padding: 1rem;
+  align-items: start;
+}
+
+.pdf {
+  position: sticky;
+  top: 0;
+  max-height: 100vh;
+  overflow: auto;
+  background: #fff;
+  padding: 0.5rem;
+}
+
+.pages {
+  display: flex;
+  gap: 1rem;
+  align-items: center;
+  margin-bottom: 0.5rem;
+}
+
+.note-box {
+  margin-bottom: 0.5rem;
+  padding: 0.6rem;
+  background: #fff8e1;
+  border: 1px solid #e6d28a;
+}
+
+blockquote {
+  margin: 0.4rem 0 0;
+  font-style: italic;
+}
+
+.textLayer mark {
+  background: rgba(255, 200, 0, 0.45);
+  color: transparent;
+}
+
+.record {
+  background: #fff;
+  padding: 1rem;
+}
+
+.record h1 {
+  font-size: 1.1rem;
+}
+
+.fields,
+.quotes {
+  list-style: none;
+  padding: 0;
+  margin: 0;
+}
+
+.fields > li {
+  border-top: 1px solid #eee;
+}
+
+.field {
+  display: flex;
+  gap: 0.6rem;
+  width: 100%;
+  padding: 0.4rem 0;
+  border: 0;
+  background: none;
+  text-align: left;
+}
+
+.field .name {
+  flex: 0 0 14rem;
+  color: #555;
+}
+
+.field .value {
+  flex: 1;
+}
+
+.badge {
+  font-size: 0.8rem;
+  padding: 0 0.4rem;
+  background: #e3ecf7;
+}
+
+.badge.flagged {
+  background: #fbe0d8;
+}
+
+.details {
+  padding: 0 0 0.8rem 1rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+  align-items: flex-start;
+}
+
+.quote {
+  display: block;
+  width: 100%;
+  margin-bottom: 0.3rem;
+  padding: 0.4rem;
+  text-align: left;
+  border: 1px solid #ddd;
+  background: #fafafa;
+}
+
+.quote.selected {
+  border-color: #c99a00;
+  background: #fff8e1;
+}
+
+.quote .page {
+  display: block;
+  font-size: 0.8rem;
+  color: #555;
+}
+
+.editor {
+  display: flex;
+  gap: 0.5rem;
+  align-items: center;
+}
