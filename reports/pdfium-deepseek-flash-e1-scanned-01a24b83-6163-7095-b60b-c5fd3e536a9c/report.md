@@ -157,7 +157,7 @@ The checks found nothing.
 | needs_review | 0 | 0.0 |
 | failed | 50 | 100.0 |
 
-**Straight-through rate: 0.0%**. 0 of 50 contracts ended valid or repaired, and need no reviewer.
+**Straight-through rate: 0.0%**. 0 of 50 contracts passed automated checks (valid or repaired).
 
 ### First answers against final ones
 
@@ -179,7 +179,7 @@ A contract with no repair counts the same on both sides. A change is in points, 
 | Records | Contracts | Precision | Recall | F1 |
 |---|---|---|---|---|
 
-No record needs review, so there is nothing to compare.
+Passed automated checks: 0. Of those, 0 differed from CUAD on at least one scored answer.
 
 ### What the repairs took
 

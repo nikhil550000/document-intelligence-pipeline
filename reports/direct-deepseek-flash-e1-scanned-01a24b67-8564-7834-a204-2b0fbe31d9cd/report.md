@@ -115,7 +115,7 @@ Support is the number of CUAD answers: contracts, or party names. Under 10 it is
 | needs_review | 29 | 58.0 |
 | failed | 2 | 4.0 |
 
-**Straight-through rate: 38.0%**. 19 of 50 contracts ended valid or repaired, and need no reviewer.
+**Straight-through rate: 38.0%**. 19 of 50 contracts passed automated checks (valid or repaired).
 
 ### First answers against final ones
 
@@ -154,7 +154,7 @@ A contract with no repair counts the same on both sides. A change is in points, 
 | needs review | 29 | 79.5 (75.3 to 83.6) | 82.0 (76.9 to 86.9) | 80.7 (77.1 to 84.0) |
 | valid or repaired | 19 | 83.4 (79.1 to 86.7) | 86.3 (79.3 to 92.0) | 84.8 (79.8 to 88.6) |
 
-The records that need review are not clearly worse than the others, so the flag is not doing its job.
+Passed automated checks: 19. Of those, 18 differed from CUAD on at least one scored answer.
 
 ### What the repairs took
 

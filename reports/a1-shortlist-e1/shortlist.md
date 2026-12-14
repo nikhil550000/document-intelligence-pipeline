@@ -1,10 +1,10 @@
 # a1-shortlist-e1: uncapped liability, change of control or non-compete
 
-- `pdfium-deepseek-flash-e1-01a270dd-a8af-7f10-bf35-d3a7a4efb864`: 50 contracts, model cost $0.33 at list price, median 0.07 s a contract.
-- `pdfium-deepseek-flash-v2-e1-01a270cd-56c1-74db-8068-ba3663ed136c`: 50 contracts, model cost $0.34 at list price, median 5.76 s a contract.
-- `pdfium-deepseek-flash-v3-e1-01a270e2-750d-7924-b23d-f2add0b02fd4`: 50 contracts, model cost $0.34 at list price, median 5.58 s a contract.
+- `pdfium-deepseek-flash-e1-01a270dd-a8af-7f10-bf35-d3a7a4efb864` covered 50 contracts (50 fully cached) for $0.33. No new answers to time.
+- `pdfium-deepseek-flash-v2-e1-01a270cd-56c1-74db-8068-ba3663ed136c` covered 50 contracts (0 fully cached) for $0.34. Median per fresh record was 5.76 s.
+- `pdfium-deepseek-flash-v3-e1-01a270e2-750d-7924-b23d-f2add0b02fd4` covered 50 contracts (0 fully cached) for $0.34. Median per fresh record was 5.58 s.
 
-An answer from the cache takes no model time.
+Costs include cached answers at list price. Times include parsing and exclude failures and fully cached records.
 
 | Run | List | Found | Extra | Missed | Cleared | Unresolved | To open | Opened per contract found | Precision | Recall | F1 |
 |---|---|---|---|---|---|---|---|---|---|---|---|

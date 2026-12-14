@@ -41,7 +41,7 @@ PROBLEMS: list[ProblemRow] = [
 ]
 
 
-def write_run(folder: Path) -> Path:
+def write_run(folder: Path, *, cached: bool = False) -> Path:
     """Exports the six contracts as a run's result files."""
     scores: list[ScoreRow] = []
     results = []
@@ -56,7 +56,7 @@ def write_run(folder: Path) -> Path:
                 answered=status != "failed",
                 reason=None,
                 parts=None if status == "failed" else 1,
-                from_cache=False,
+                from_cache=cached and status != "failed",
                 input_tokens=1000,
                 cached_input_tokens=0,
                 output_tokens=100,
@@ -136,7 +136,17 @@ def test_the_fields_are_scored_as_the_report_scores_them(tmp_path: Path) -> None
         "non_compete": Counts(1, 0, 1),
     }
     assert shortlist.cost_usd == Decimal("0.012")
-    assert shortlist.median_seconds == 3.5
+    assert shortlist.median_seconds == 3.0  # 1, 2, 3, 5, 6. The fourth failed.
+
+
+def test_cached_answers_and_failures_have_no_model_timing(tmp_path: Path) -> None:
+    """An all-cache run must not display a model speed."""
+    shortlist = make_shortlist(write_run(tmp_path / "run", cached=True))
+    assert shortlist.median_seconds is None
+    write_shortlist(tmp_path, "Cached", [shortlist])
+    report = (tmp_path / "shortlist.md").read_text(encoding="utf-8")
+    assert "5 fully cached" in report
+    assert "No new answers to time" in report
 
 
 def test_only_the_deciding_answers_errors_flag_a_record() -> None:

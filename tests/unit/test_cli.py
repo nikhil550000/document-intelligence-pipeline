@@ -12,6 +12,19 @@ from docintel.evaluation.cuad import CuadAnswer
 runner = CliRunner()
 
 
+def test_summary_reproduces_the_published_test_run() -> None:
+    """Only the committed files are needed to check the headline claims."""
+    run_id = "01a24ea7-ab36-7218-81a1-bd8eba48f513"
+    result = runner.invoke(cli.app, ["summary", run_id])
+
+    assert result.exit_code == 0
+    assert "410 of 410" in result.output
+    assert "Micro F1 83.1" in result.output
+    assert "Matched 5066, extra 1309, missed 748" in result.output
+    assert "Passed automated checks: 403. Of those, 391" in result.output
+    assert "$2.6592" in result.output
+
+
 @pytest.mark.parametrize(
     ("did_something", "expected_text"),
     [(True, "Dataset is ready"), (False, "Nothing to do")],

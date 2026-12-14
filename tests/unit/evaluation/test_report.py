@@ -93,28 +93,74 @@ def export(folder: Path, rows: list[ScoreRow], results: list[ContractResult]) ->
     export_run(folder, rows, rows, results, first_outputs(names), [])
 
 
-def test_the_sql_scores_equal_the_python_scores_on_the_same_counts(
+def test_export_preserves_scores_and_field_order(
     tmp_path: Path,
 ) -> None:
-    """Two separate ways of computing the scores must agree to the last digit."""
+    """Round-trip a mixed run including skips and fields with undefined scores."""
     rows, by_contract = made_up_run(contracts=60, seed=7)
     export(tmp_path, rows, contract_results(list(by_contract)))
 
-    sql = compute_report(tmp_path)
-    python = score_report(add_up_by_field(list(by_contract.values())))
+    saved = compute_report(tmp_path)
+    expected = score_report(add_up_by_field(list(by_contract.values())))
 
-    assert [line.name for line in sql.by_field] == [field.name for field in ALL_FIELDS]
-    for line in sql.by_field:
-        assert line.scores == python.scores_by_field[line.name], line.name
-    for line in sql.by_field_type:
-        assert line.scores == python.scores_by_field_type[FieldType(line.name)]
-    assert sql.micro.scores == python.micro
-    assert sql.macro.precision == pytest.approx(python.macro.precision)
-    assert sql.macro.recall == pytest.approx(python.macro.recall)
-    assert sql.macro.f1 == pytest.approx(python.macro.f1)
-    # A field never answered has no precision; one with nothing to find no recall.
-    assert python.scores_by_field["insurance"].precision is not None
-    assert python.scores_by_field["audit_rights"].recall is not None
+    assert [line.name for line in saved.by_field] == [
+        field.name for field in ALL_FIELDS
+    ]
+    for line in saved.by_field:
+        assert line.scores == expected.scores_by_field[line.name], line.name
+    for line in saved.by_field_type:
+        assert line.scores == expected.scores_by_field_type[FieldType(line.name)]
+    assert saved.micro.scores == expected.micro
+    assert saved.macro.precision == pytest.approx(expected.macro.precision)
+    assert saved.macro.recall == pytest.approx(expected.macro.recall)
+    assert saved.macro.f1 == pytest.approx(expected.macro.f1)
+
+
+def test_passing_checks_can_still_leave_wrong_answers(tmp_path: Path) -> None:
+    """One of three accepted contracts disagrees, even with two wrong fields."""
+    names = ["failed", "right", "wrong", "fixed"]
+    results = contract_results(names)
+    results[-1] = replace(results[-1], status="repaired")
+    rows: list[ScoreRow] = []
+    for name in names:
+        for field in ALL_FIELDS:
+            wrong = name == "wrong" and field.name in {"insurance", "audit_rights"}
+            skip = "redacted" if field.name == "effective_date" else None
+            rows.append(
+                (
+                    name,
+                    field.name,
+                    0,
+                    int(wrong),
+                    int(name == "failed" and not skip),
+                    skip,
+                )
+            )
+    export(tmp_path, rows, results)
+    report = compute_report(tmp_path)
+    assert (report.passed, report.disagreements) == (3, 1)
+
+
+@pytest.mark.parametrize("duplicate", [True, False])
+def test_incomplete_or_duplicate_scores_are_rejected(
+    tmp_path: Path, duplicate: bool
+) -> None:
+    """A saved run must cover each field exactly once per contract."""
+    rows, counts = made_up_run(2, seed=42)
+    bad = rows[:-1] + ([rows[0]] if duplicate else [])
+    export(tmp_path, bad, contract_results(list(counts)))
+    with pytest.raises(ValueError, match="field"):
+        compute_report(tmp_path)
+
+
+def test_skipped_fields_cannot_contribute_matches(tmp_path: Path) -> None:
+    """A skip must not conceal conflicting counts in an export."""
+    rows, counts = made_up_run(1, seed=42)
+    contract, field, *_ = rows[0]
+    rows[0] = (contract, field, 1, 0, 0, "redacted")
+    export(tmp_path, rows, contract_results(list(counts)))
+    with pytest.raises(ValueError, match="Skipped field"):
+        compute_report(tmp_path)
 
 
 def test_the_report_counts_contracts_skips_and_cost(tmp_path: Path) -> None:
@@ -136,7 +182,8 @@ def test_the_report_counts_contracts_skips_and_cost(tmp_path: Path) -> None:
     assert sum(count for _, _, count in report.skips) == skipped
     assert report.cost_usd == Decimal("0.0100")
     assert report.spent_usd == Decimal("0.0050")
-    assert report.seconds_median == 4.5
+    assert report.cached == 5
+    assert report.seconds_median == 5.0
 
 
 def test_a_repair_called_for_a_cached_answer_is_counted_as_spent(

@@ -2,7 +2,8 @@
 
 import csv
 import tempfile
-from dataclasses import dataclass
+from collections import Counter
+from dataclasses import astuple, dataclass
 from decimal import Decimal
 from pathlib import Path
 
@@ -17,13 +18,23 @@ from docintel.evaluation.intervals import (
     ScoreIntervals,
     report_intervals,
 )
-from docintel.evaluation.metrics import LOW_SUPPORT_LIMIT, Scores
+from docintel.evaluation.metrics import (
+    LOW_SUPPORT_LIMIT,
+    Scores,
+    add_counts,
+    add_up_by_field,
+    counts_by_type,
+    mean_scores,
+    scores_from_counts,
+    support,
+)
 from docintel.evaluation.scoring import Counts, CountsByContract
 
 # The scores of the answers the contracts ended with, and of the model's first ones.
 SCORES_FILE = "scores.parquet"
 FIRST_SCORES_FILE = "first_scores.parquet"
 CONTRACTS_FILE = "contracts.parquet"
+TIMED_ANSWERS = "FILTER (WHERE answered AND NOT from_cache)"
 OUTPUTS_FILE = "outputs.parquet"
 PROBLEMS_FILE = "problems.parquet"
 
@@ -64,12 +75,16 @@ class Line:
 
     name: str
     counts: Counts
-    scores: Scores
+
+    @property
+    def scores(self) -> Scores:
+        """Use the same formula as the resampling and validation reports."""
+        return scores_from_counts(self.counts)
 
 
 @dataclass(frozen=True)
-class SqlReport:
-    """Everything the report's SQL computes from the result files."""
+class RunReport:
+    """Scores and operational measurements for one run."""
 
     by_field: list[Line]
     by_field_type: list[Line]
@@ -81,12 +96,18 @@ class SqlReport:
     statuses: dict[str, int]
     unanswered: list[tuple[str, str, str]]
     cost_usd: Decimal
-    spent_usd: Decimal
-    seconds_mean: float
-    seconds_median: float
-    seconds_95th: float
-    # Every contract's parse time, added up.
-    parse_seconds: float
+    disagreements: int
+    cached: int
+    seconds_median: float | None
+    seconds_95th: float | None
+    # Early exports did not record parser time or individual model calls.
+    parse_seconds: float | None
+    spent_usd: Decimal | None
+
+    @property
+    def passed(self) -> int:
+        """Contracts that passed immediately or after a repair."""
+        return self.statuses.get("valid", 0) + self.statuses.get("repaired", 0)
 
 
 def export_run(
@@ -108,24 +129,7 @@ def export_run(
         problems: What the checks found in those answers.
     """
     folder.mkdir(parents=True, exist_ok=True)
-    contract_rows = []
-    for result in contracts:
-        contract_rows.append(
-            (
-                result.contract,
-                result.status,
-                result.answered,
-                result.reason,
-                result.parts,
-                result.from_cache,
-                result.input_tokens,
-                result.cached_input_tokens,
-                result.output_tokens,
-                result.cost_usd,
-                result.parse_seconds,
-                result.total_seconds,
-            )
-        )
+    contract_rows = [astuple(result) for result in contracts]
     # DuckDB inserts Python rows one at a time; a CSV file it reads in one pass.
     with tempfile.TemporaryDirectory() as temporary, duckdb.connect() as database:
         tables = (
@@ -153,15 +157,11 @@ def export_run(
 
 def with_field_columns(scores: list[ScoreRow]) -> list[tuple[object, ...]]:
     """Adds the position and the type of its field to each row, for the report's SQL."""
-    positions = {}
-    types = {}
-    for position, field in enumerate(ALL_FIELDS):
-        positions[field.name] = position
-        types[field.name] = field.type.value
+    positions = {field.name: i for i, field in enumerate(ALL_FIELDS)}
     rows: list[tuple[object, ...]] = []
     for contract, field_name, *counts_and_rule in scores:
         position = positions[field_name]
-        field_type = types[field_name]
+        field_type = ALL_FIELDS[position].type.value
         rows.append((contract, position, field_name, field_type, *counts_and_rule))
     return rows
 
@@ -214,137 +214,78 @@ PROBLEMS_COLUMNS = {
 }
 
 
-# The three scores from summed counts, with nothing to divide by giving NULL.
-SCORES_SQL = """
-    CASE WHEN tp + fp > 0 THEN tp::DOUBLE / (tp + fp) END AS precision,
-    CASE WHEN tp + fn > 0 THEN tp::DOUBLE / (tp + fn) END AS recall,
-    CASE WHEN 2 * tp + fp + fn > 0 THEN 2 * tp::DOUBLE / (2 * tp + fp + fn) END
-        AS f1
-"""
+def compute_report(folder: Path) -> RunReport:
+    """Read the saved counts and measure what happened to each contract."""
+    counts = counts_from_file(folder / SCORES_FILE)
+    fields = add_up_by_field(list(counts.values()))
+    by_field = [Line(name, values) for name, values in fields.items()]
+    by_type = [
+        Line(kind.value, values) for kind, values in counts_by_type(fields).items()
+    ]
 
-FIELD_COUNTS_SQL = """
-    SELECT field_position, field_name, field_type,
-        sum(true_positives) AS tp, sum(false_positives) AS fp,
-        sum(false_negatives) AS fn
-    FROM read_parquet($scores)
-    GROUP BY field_position, field_name, field_type
-"""
-
-
-def compute_report(folder: Path) -> SqlReport:
-    """Computes the report's scores and counts with SQL over the result files."""
-    # DuckDB refuses a parameter a query does not use, so each file has its own.
-    scores_file = {"scores": (folder / SCORES_FILE).as_posix()}
-    contracts_file = {"contracts": (folder / CONTRACTS_FILE).as_posix()}
-    outputs_file = {"outputs": (folder / OUTPUTS_FILE).as_posix()}
-    with duckdb.connect() as database:
-        by_field = []
-        for row in database.execute(
-            f"SELECT field_name, tp, fp, fn, {SCORES_SQL}"
-            f" FROM ({FIELD_COUNTS_SQL}) ORDER BY field_position",
-            scores_file,
-        ).fetchall():
-            by_field.append(line_from_row(row))
-
-        by_field_type = []
-        rows = database.execute(
-            f"SELECT field_type, tp, fp, fn, {SCORES_SQL} FROM ("
-            "  SELECT field_type, sum(tp) AS tp, sum(fp) AS fp, sum(fn) AS fn"
-            f"  FROM ({FIELD_COUNTS_SQL}) GROUP BY field_type)",
-            scores_file,
-        ).fetchall()
-        lines_by_type = {}
-        for row in rows:
-            lines_by_type[row[0]] = line_from_row(row)
-        for field_type in FieldType:
-            by_field_type.append(lines_by_type[field_type.value])
-
-        micro_row = database.execute(
-            f"SELECT 'micro', tp, fp, fn, {SCORES_SQL} FROM ("
-            "  SELECT sum(tp) AS tp, sum(fp) AS fp, sum(fn) AS fn"
-            f"  FROM ({FIELD_COUNTS_SQL}))",
-            scores_file,
-        ).fetchone()
-        # Plain means over the fields; AVG leaves out a NULL, a score with nothing
-        # to divide by.
-        macro_row = database.execute(
-            "SELECT avg(precision), avg(recall), avg(f1) FROM ("
-            f"  SELECT {SCORES_SQL} FROM ({FIELD_COUNTS_SQL}))",
-            scores_file,
-        ).fetchone()
-
-        skips = database.execute(
-            "SELECT field_name, skip_rule, count(*) FROM read_parquet($scores)"
+    with duckdb.connect() as db:
+        contracts = db.read_parquet(str(folder / CONTRACTS_FILE))
+        statuses = contracts.select("contract, status").fetchall()
+        if (
+            not statuses
+            or len(statuses) != len(counts)
+            or {name for name, _ in statuses} != counts.keys()
+        ):
+            raise ValueError("Expected one result and one set of scores per contract")
+        disagreements = sum(
+            any(c.false_positives or c.false_negatives for c in counts[name].values())
+            for name, status in statuses
+            if status in ("valid", "repaired")
+        )
+        parse_time = (
+            "sum(parse_seconds)" if "parse_seconds" in contracts.columns else "NULL"
+        )
+        answered, cost, cached, median, p95, parse_seconds = contracts.aggregate(
+            "countif(answered), sum(cost_usd), countif(from_cache),"
+            f" median(total_seconds) {TIMED_ANSWERS},"
+            f" quantile_cont(total_seconds, 0.95) {TIMED_ANSWERS},"
+            f" {parse_time}"
+        ).fetchall()[0]
+        unanswered = (
+            contracts.filter("NOT answered")
+            .select("contract, status, reason")
+            .order("contract")
+            .fetchall()
+        )
+        skips = db.execute(
+            "SELECT field_name, skip_rule, count(*) FROM read_parquet(?)"
             " WHERE skip_rule IS NOT NULL"
             " GROUP BY field_position, field_name, skip_rule"
             " ORDER BY field_position, skip_rule",
-            scores_file,
+            [str(folder / SCORES_FILE)],
         ).fetchall()
+        spent = None
+        if (folder / OUTPUTS_FILE).exists():
+            outputs = db.read_parquet(str(folder / OUTPUTS_FILE))
+            spent = (
+                outputs.filter("NOT from_cache")
+                .aggregate("coalesce(sum(cost_usd), 0)")
+                .fetchall()[0][0]
+            )
 
-        summary = database.execute(
-            "SELECT count(*), count(*) FILTER (WHERE answered),"
-            " coalesce(sum(cost_usd), 0),"
-            " avg(total_seconds), median(total_seconds),"
-            " quantile_cont(total_seconds, 0.95), coalesce(sum(parse_seconds), 0)"
-            " FROM read_parquet($contracts)",
-            contracts_file,
-        ).fetchone()
-        # Counted by answer, as a contract's first can be from the cache and its
-        # repair a new call.
-        spent = database.execute(
-            "SELECT coalesce(sum(cost_usd), 0) FROM read_parquet($outputs)"
-            " WHERE NOT from_cache",
-            outputs_file,
-        ).fetchone()
-        statuses = dict(
-            database.execute(
-                "SELECT status, count(*) FROM read_parquet($contracts)"
-                " GROUP BY status ORDER BY status",
-                contracts_file,
-            ).fetchall()
-        )
-        unanswered = database.execute(
-            "SELECT contract, status, reason FROM read_parquet($contracts)"
-            " WHERE NOT answered ORDER BY contract",
-            contracts_file,
-        ).fetchall()
-
-    # An aggregate without GROUP BY always gives one row.
-    assert micro_row is not None and macro_row is not None
-    assert summary is not None and spent is not None
-    return SqlReport(
+    return RunReport(
         by_field=by_field,
-        by_field_type=by_field_type,
-        micro=line_from_row(micro_row),
-        macro=Scores(macro_row[0], macro_row[1], macro_row[2]),
-        skips=[(row[0], row[1], row[2]) for row in skips],
-        attempted=summary[0],
-        answered=summary[1],
-        statuses=statuses,
-        unanswered=[(row[0], row[1], row[2]) for row in unanswered],
-        cost_usd=summary[2],
-        spent_usd=spent[0],
-        seconds_mean=summary[3],
-        seconds_median=summary[4],
-        seconds_95th=summary[5],
-        parse_seconds=summary[6],
+        by_field_type=by_type,
+        micro=Line("micro", add_counts(list(fields.values()))),
+        macro=mean_scores([line.scores for line in by_field]),
+        skips=[(name, rule, n) for name, rule, n in skips],
+        attempted=len(statuses),
+        answered=answered,
+        statuses=dict(sorted(Counter(status for _, status in statuses).items())),
+        unanswered=[(name, status, reason) for name, status, reason in unanswered],
+        cost_usd=cost,
+        disagreements=disagreements,
+        cached=cached,
+        seconds_median=median,
+        seconds_95th=p95,
+        parse_seconds=parse_seconds,
+        spent_usd=spent,
     )
-
-
-def line_from_row(row: tuple[object, ...]) -> Line:
-    """Reads a row of name, three counts and three scores."""
-    name, true_pos, false_pos, false_neg, precision, recall, f1 = row
-    counts = Counts(int(str(true_pos)), int(str(false_pos)), int(str(false_neg)))
-    return Line(
-        str(name), counts, Scores(as_float(precision), as_float(recall), as_float(f1))
-    )
-
-
-def as_float(value: object) -> float | None:
-    """Reads a score from SQL, where NULL means nothing to divide by."""
-    if value is None:
-        return None
-    return float(str(value))
 
 
 def intervals_from_files(folder: Path) -> IntervalReport:
@@ -359,19 +300,36 @@ def intervals_from_files(folder: Path) -> IntervalReport:
 
 def counts_from_file(path: Path) -> CountsByContract:
     """Reads the counts back from a file of scores."""
-    with duckdb.connect() as database:
-        rows = database.execute(
-            "SELECT contract, field_name, true_positives, false_positives,"
-            " false_negatives FROM read_parquet($scores)"
-            " WHERE skip_rule IS NULL",
-            {"scores": path.as_posix()},
-        ).fetchall()
-    counts_by_contract: CountsByContract = {}
-    for contract, field_name, true_pos, false_pos, false_neg in rows:
-        counts_by_contract.setdefault(contract, {})[field_name] = Counts(
-            true_pos, false_pos, false_neg
+    with duckdb.connect() as db:
+        rows = (
+            db.read_parquet(str(path))
+            .select(
+                "contract, field_name, true_positives, false_positives,"
+                " false_negatives, skip_rule"
+            )
+            .fetchall()
         )
-    return counts_by_contract
+    expected = {field.name for field in ALL_FIELDS}
+    seen: dict[str, set[str]] = {}
+    counts: CountsByContract = {}
+    for contract, name, tp, fp, fn, skip in rows:
+        fields = seen.setdefault(contract, set())
+        if name in fields or name not in expected:
+            raise ValueError(f"Invalid or duplicate field {name} for {contract}")
+        if None in (tp, fp, fn) or min(tp, fp, fn) < 0:
+            raise ValueError(f"Invalid counts for field {name} of {contract}")
+        if skip is not None and any((tp, fp, fn)):
+            raise ValueError(f"Skipped field {name} has counts for {contract}")
+        fields.add(name)
+        record = counts.setdefault(contract, {})
+        if skip is None:
+            record[name] = Counts(tp, fp, fn)
+    for contract, fields in seen.items():
+        if fields != expected:
+            raise ValueError(
+                f"Missing fields for {contract}: {sorted(expected - fields)}"
+            )
+    return counts
 
 
 def percent(value: float | None) -> str:
@@ -412,11 +370,39 @@ def table(header: list[str], rows: list[list[str]]) -> list[str]:
     return lines
 
 
+def seconds(value: float | None) -> str:
+    """Show a dash when no uncached record was timed."""
+    return "-" if value is None else f"{value:.1f}"
+
+
+def summary_lines(report: RunReport) -> list[str]:
+    """Summarize the saved results without a database or a model call."""
+    scores = report.micro.scores
+    counts = report.micro.counts
+    per_thousand = cost_per_thousand(report.cost_usd, report.attempted)
+    skipped = sum(n for _, _, n in report.skips)
+    return [
+        f"Contracts answered: **{report.answered} of {report.attempted}**.",
+        f"Micro F1 {percent(scores.f1)}, precision {percent(scores.precision)},"
+        f" recall {percent(scores.recall)},"
+        f" macro F1 {percent(report.macro.f1)} (percent).",
+        f"Matched {counts.true_positives}, extra {counts.false_positives},"
+        f" missed {counts.false_negatives}. Skipped field cases: {skipped}.",
+        f"Passed automated checks: {report.passed}. Of those, {report.disagreements}"
+        " differed from CUAD on at least one scored answer.",
+        f"Model cost at list price: ${report.cost_usd:.4f},"
+        f" ${per_thousand:.2f} per 1,000 contracts.",
+        f"Fully cached: {report.cached}. Seconds per record with new calls:"
+        f" median {seconds(report.seconds_median)},"
+        f" 95th percentile {seconds(report.seconds_95th)}.",
+    ]
+
+
 def write_report(
     folder: Path,
     title: str,
     about: list[str],
-    report: SqlReport,
+    report: RunReport,
     intervals: IntervalReport,
     validation: list[str],
 ) -> None:
@@ -433,25 +419,15 @@ def write_report(
     lines = [f"# {title}", ""]
     for sentence in about:
         lines.append(f"- {sentence}")
-    status_counts = []
-    for status, count in report.statuses.items():
-        status_counts.append(f"{count} {status}")
-    lines.append(
-        f"- Contracts answered: **{report.answered} of {report.attempted}** "
-        f"({', '.join(status_counts)}). A contract without a record counts as null"
-        " on every field, so what CUAD has in it is missed."
-    )
-    per_thousand = cost_per_thousand(report.cost_usd, report.attempted)
-    lines.append(
-        f"- Cost at list price: ${report.cost_usd:.4f}, ${per_thousand:.2f} per 1,000"
-        f" contracts. Spent in this run: ${report.spent_usd:.4f}; the rest came from"
-        " the cache."
-    )
-    lines.append(
-        f"- Seconds per contract: mean {report.seconds_mean:.1f}, median"
-        f" {report.seconds_median:.1f}, 95th percentile {report.seconds_95th:.1f}."
-    )
-    lines += ["", "Scores are percentages, each with its 95% interval.", ""]
+    lines += [f"- {line}" for line in summary_lines(report)]
+    if report.spent_usd is not None:
+        lines.append(f"- New model calls at list price: ${report.spent_usd:.4f}.")
+    lines += [
+        "",
+        "Missing records count as empty answers. Scores are percentages"
+        " with 95% intervals.",
+        "",
+    ]
 
     lines += ["## Overall", ""]
     lines += table(
@@ -469,7 +445,7 @@ def write_report(
     for line in report.by_field_type:
         field_type = FieldType(line.name)
         rows.append(
-            [line.name, str(support_of(line))]
+            [line.name, str(support(line.counts))]
             + score_cells(line.scores, intervals.by_field_type[field_type])
         )
     lines += table(["Field type", "Support", "Precision", "Recall", "F1"], rows)
@@ -482,13 +458,13 @@ def write_report(
     lines.append("")
     rows = []
     for line in report.by_field:
-        support = str(support_of(line))
-        if support_of(line) < LOW_SUPPORT_LIMIT:
-            support += " (low)"
+        label = str(support(line.counts))
+        if support(line.counts) < LOW_SUPPORT_LIMIT:
+            label += " (low)"
         rows.append(
             [
                 f"`{line.name}`",
-                support,
+                label,
                 str(line.counts.true_positives),
                 str(line.counts.false_positives),
                 str(line.counts.false_negatives),
@@ -524,12 +500,7 @@ def write_report(
     write_csv(folder, report, intervals)
 
 
-def support_of(line: Line) -> int:
-    """The number of CUAD answers behind a line: found plus missed."""
-    return line.counts.true_positives + line.counts.false_negatives
-
-
-def write_csv(folder: Path, report: SqlReport, intervals: IntervalReport) -> None:
+def write_csv(folder: Path, report: RunReport, intervals: IntervalReport) -> None:
     """Writes every line of the report with its counts, scores and intervals."""
     header = [
         "level",
@@ -550,8 +521,18 @@ def write_csv(folder: Path, report: SqlReport, intervals: IntervalReport) -> Non
             csv_row("field_type", line, intervals.by_field_type[FieldType(line.name)])
         )
     rows.append(csv_row("overall", report.micro, intervals.micro))
-    macro = Line("macro", Counts(0, 0, 0), report.macro)
-    rows.append(csv_row("overall", macro, intervals.macro))
+    rows.append(
+        [
+            "overall",
+            "macro",
+            "",
+            "",
+            "",
+            "",
+            "",
+            *score_values(report.macro, intervals.macro),
+        ]
+    )
     with (folder / "report.csv").open("w", encoding="utf-8", newline="") as file:
         writer = csv.writer(file, lineterminator="\n")
         writer.writerow(header)
@@ -560,22 +541,23 @@ def write_csv(folder: Path, report: SqlReport, intervals: IntervalReport) -> Non
 
 def csv_row(level: str, line: Line, intervals: ScoreIntervals) -> list[object]:
     """One CSV row; the macro line has no counts of its own, so they are empty."""
-    has_counts = line.name != "macro"
-    row: list[object] = [level, line.name]
-    if has_counts:
-        row += [
-            support_of(line),
-            line.counts.true_positives,
-            line.counts.false_positives,
-            line.counts.false_negatives,
-            support_of(line) < LOW_SUPPORT_LIMIT,
-        ]
-    else:
-        row += ["", "", "", "", ""]
+    return [
+        level,
+        line.name,
+        support(line.counts),
+        *astuple(line.counts),
+        support(line.counts) < LOW_SUPPORT_LIMIT,
+        *score_values(line.scores, intervals),
+    ]
+
+
+def score_values(scores: Scores, intervals: ScoreIntervals) -> list[object]:
+    """The three scores and their intervals at CSV precision."""
+    row: list[object] = []
     pairs = (
-        (line.scores.precision, intervals.precision),
-        (line.scores.recall, intervals.recall),
-        (line.scores.f1, intervals.f1),
+        (scores.precision, intervals.precision),
+        (scores.recall, intervals.recall),
+        (scores.f1, intervals.f1),
     )
     for value, interval in pairs:
         row.append("" if value is None else round(value, 6))

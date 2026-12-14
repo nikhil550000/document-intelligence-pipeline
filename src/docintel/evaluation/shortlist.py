@@ -31,6 +31,7 @@ from docintel.evaluation.report import (
     CONTRACTS_FILE,
     PROBLEMS_FILE,
     SCORES_FILE,
+    TIMED_ANSWERS,
     counts_from_file,
     score_cells,
     table,
@@ -106,7 +107,8 @@ class Shortlist:
     with_review: ListCheck
     fields: list[FieldLine]
     cost_usd: Decimal
-    median_seconds: float
+    cached: int
+    median_seconds: float | None
 
 
 def make_shortlist(run_folder: Path) -> Shortlist:
@@ -126,11 +128,12 @@ def make_shortlist(run_folder: Path) -> Shortlist:
 
     with duckdb.connect() as database:
         row = database.execute(
-            "SELECT sum(cost_usd), median(total_seconds) FROM read_parquet($path)",
+            "SELECT sum(cost_usd), countif(from_cache),"
+            f" median(total_seconds) {TIMED_ANSWERS} FROM read_parquet($path)",
             {"path": (run_folder / CONTRACTS_FILE).as_posix()},
         ).fetchone()
     assert row is not None
-    cost_usd, median_seconds = row
+    cost_usd, cached, median_seconds = row
 
     return Shortlist(
         run_name=run_folder.name,
@@ -139,6 +142,7 @@ def make_shortlist(run_folder: Path) -> Shortlist:
         with_review=check_list(answers, with_review=True),
         fields=fields,
         cost_usd=cost_usd,
+        cached=cached,
         median_seconds=median_seconds,
     )
 
@@ -282,15 +286,25 @@ def write_shortlist(folder: Path, title: str, shortlists: list[Shortlist]) -> No
             cells = score_cells(field.scores, field.intervals)
             support_cell = str(support(field.counts))
             field_rows.append([run, f"`{field.name}`", *cells, support_cell])
+        timing = (
+            "No new answers to time."
+            if shortlist.median_seconds is None
+            else f"Median per fresh record was {shortlist.median_seconds:.2f} s."
+        )
         run_lines.append(
-            f"- {run}: {len(shortlist.answers)} contracts, model cost"
-            f" ${shortlist.cost_usd:.2f} at list price, median"
-            f" {shortlist.median_seconds:.2f} s a contract."
+            f"- {run} covered {len(shortlist.answers)} contracts"
+            f" ({shortlist.cached} fully cached) for ${shortlist.cost_usd:.2f}."
+            f" {timing}"
         )
 
     lines = [f"# {title}", ""]
     lines += run_lines
-    lines += ["", "An answer from the cache takes no model time.", ""]
+    lines += [
+        "",
+        "Costs include cached answers at list price. Times include parsing and exclude"
+        " failures and fully cached records.",
+        "",
+    ]
     lines += table(list_header, list_rows)
     field_names = []
     for name in QUESTION_FIELDS:

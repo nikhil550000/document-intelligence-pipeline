@@ -119,7 +119,7 @@ def test_the_comparison_is_written_with_each_runs_figures(tmp_path: Path) -> Non
 
     markdown = (tmp_path / "e1" / "comparison.md").read_text(encoding="utf-8")
     assert "| `flagged` | 20 | 100.0 (100.0 to 100.0) |" in markdown
-    assert "| $2.00 | $0.00 | 2.0 | 2.0 | 0.0% |" in markdown
+    assert "| $2.00 | $0.00 | 20 | - | - | 0.0% |" in markdown
     assert "**`flagged` wins**" in markdown
     csv_lines = (tmp_path / "e1" / "comparison.csv").read_text().splitlines()
     assert csv_lines[0].startswith("run,contracts,micro_f1,macro_f1,f1_text,")

@@ -2,12 +2,16 @@
 
 - Run `01a270e5-c5f0-7ac1-8eb5-6ab02c1c7b15` of configuration `pdfium-deepseek-flash-v3` on the `dev-rest` list, at commit `cc2bc4240b1a8f560d9c4a52ce289e76ca0edf9b`.
 - Model `accounts/fireworks/models/deepseek-v4p1-flash-1017`, prompt version 3, parser `pdfium`.
-- Started 2026-12-13 19:33 UTC, ceiling $0.30.
-- Contracts answered: **46 of 46** (2 needs_review, 1 repaired, 43 valid). A contract without a record counts as null on every field, so what CUAD has in it is missed.
-- Cost at list price: $0.3058, $6.65 per 1,000 contracts. Spent in this run: $0.3058; the rest came from the cache.
-- Seconds per contract: mean 14.4, median 6.1, 95th percentile 16.8.
+- Started 2026-12-13 19:33 UTC, ceiling per worker $0.30.
+- Contracts answered: **46 of 46**.
+- Micro F1 82.8, precision 77.7, recall 88.8, macro F1 79.1 (percent).
+- Matched 553, extra 159, missed 70. Skipped field cases: 31.
+- Passed automated checks: 44. Of those, 44 differed from CUAD on at least one scored answer.
+- Model cost at list price: $0.3058, $6.65 per 1,000 contracts.
+- Fully cached: 0. Seconds per record with new calls: median 6.1, 95th percentile 16.8.
+- New model calls at list price: $0.3058.
 
-Scores are percentages, each with its 95% interval.
+Missing records count as empty answers. Scores are percentages with 95% intervals.
 
 ## Overall
 
@@ -110,9 +114,9 @@ None.
 | needs_review | 2 | 4.3 |
 | failed | 0 | 0.0 |
 
-**Straight-through rate: 95.7%**. 44 of 46 contracts ended valid or repaired, and need no reviewer.
+**Straight-through rate: 95.7%**. 44 of 46 contracts passed automated checks (valid or repaired).
 
-Every contract was sent whole, in one request.
+No split inputs recorded.
 
 ### First answers against final ones
 
@@ -137,7 +141,7 @@ A contract with no repair counts the same on both sides. A change is in points, 
 | needs review | 2 | 85.0 (73.7 to 95.2) | 85.0 (82.4 to 87.0) | 85.0 (77.8 to 90.9) |
 | valid or repaired | 44 | 77.2 (69.6 to 83.0) | 89.0 (86.2 to 91.6) | 82.7 (78.4 to 86.1) |
 
-Records that need review: 2. That is too few to tell whether they are worse than the others.
+A review flag identifies a failed check. Both groups can contain errors.
 
 ### What the repairs took
 

@@ -42,6 +42,7 @@ from docintel.evaluation.report import (
     compute_report,
     export_run,
     intervals_from_files,
+    summary_lines,
     write_report,
 )
 from docintel.evaluation.shortlist import make_shortlist, write_shortlist
@@ -598,7 +599,9 @@ def run(
     contracts: str = typer.Option(
         help="The list to run on, such as smoke, dev, e1, or e1-scanned for its copies."
     ),
-    ceiling_usd: str = typer.Option(help="The most the run may spend, in dollars."),
+    ceiling_usd: str = typer.Option(
+        help="Limit in dollars per worker process for this run."
+    ),
     trace_contract_text: bool = typer.Option(
         False, help="Send each contract's text and the model's answer with its trace."
     ),
@@ -662,7 +665,7 @@ def run(
 @app.command("resume")
 def resume(
     run_id: str,
-    ceiling_usd: str = typer.Option(help="The run's new ceiling, in dollars."),
+    ceiling_usd: str = typer.Option(help="New limit in dollars per worker process."),
 ) -> None:
     """Carry on a run stopped by its ceiling with a higher one, and report it."""
     settings = Settings()
@@ -671,7 +674,9 @@ def resume(
         resume_run(connection, UUID(run_id), Decimal(ceiling_usd))
         run = read_run(connection, UUID(run_id))
         if run is not None and run.open_service:
-            typer.echo(f"Service run {run_id} goes on, ceiling ${ceiling_usd}.")
+            typer.echo(
+                f"Service run {run_id} goes on, ceiling per worker ${ceiling_usd}."
+            )
             return
         complete = follow_run(connection, UUID(run_id))
     if complete:
@@ -713,7 +718,9 @@ def follow_run(connection: psycopg.Connection, run_id: UUID) -> bool:
 @service_app.command("open")
 def service_open(
     config_path: Path,
-    ceiling_usd: str = typer.Option(help="The most the run may spend, in dollars."),
+    ceiling_usd: str = typer.Option(
+        help="Limit in dollars per worker process for this run."
+    ),
     trace_contract_text: bool = typer.Option(
         False, help="Send each contract's text and the model's answer with its trace."
     ),
@@ -959,12 +966,23 @@ def report_run(
         f" `{run.contract_list}` list, at commit `{run.git_commit}`.",
         f"Model `{model}`, prompt version {run.config['prompt_version']},"
         f" parser `{run.config['parser']}`.",
-        f"Started {run.started_at.astimezone(UTC):%Y-%m-%d %H:%M} UTC, ceiling"
-        f" ${run.cost_ceiling_usd:.2f}.",
+        f"Started {run.started_at.astimezone(UTC):%Y-%m-%d %H:%M} UTC,"
+        f" ceiling per worker ${run.cost_ceiling_usd:.2f}.",
     ]
     title = f"{run.config_name} on {run.contract_list}"
     write_report(folder, title, about, report, intervals, validation)
     return folder
+
+
+@app.command("summary")
+def summary(run_id: str) -> None:
+    """Recompute the headline numbers from a saved run, offline."""
+    try:
+        result = compute_report(report_folder(run_id))
+    except (ValueError, duckdb.Error) as error:
+        typer.echo(f"Cannot summarize run: {error}", err=True)
+        raise typer.Exit(code=1) from error
+    typer.echo("\n".join(summary_lines(result)).replace("**", ""))
 
 
 @app.command("report")
@@ -995,16 +1013,14 @@ def compare(
     name: str = typer.Option(help="The comparison's name, and its folder in reports/."),
 ) -> None:
     """Compare reported runs on the same contracts, and name the best for its cost."""
-    results = []
-    for run_id in run_ids:
-        results.append(read_run_result(report_folder(run_id)))
+    folder = REPORTS_FOLDER / name
     try:
+        results = [read_run_result(report_folder(run_id)) for run_id in run_ids]
         verdict = decide(results)
-    except ValueError as error:
+        write_comparison(folder, name, results, verdict)
+    except (ValueError, duckdb.Error) as error:
         typer.echo(f"No comparison: {error}.")
         raise typer.Exit(code=1) from error
-    folder = REPORTS_FOLDER / name
-    write_comparison(folder, name, results, verdict)
     typer.echo((folder / "comparison.md").read_text(encoding="utf-8"))
     typer.echo(f"Written to {folder}.")
 

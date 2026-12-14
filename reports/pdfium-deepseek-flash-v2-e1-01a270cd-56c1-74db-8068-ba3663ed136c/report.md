@@ -2,12 +2,16 @@
 
 - Run `01a270cd-56c1-74db-8068-ba3663ed136c` of configuration `pdfium-deepseek-flash-v2` on the `e1` list, at commit `5b7669a81fc8d6f66134d676599f2abff3cca1ba`.
 - Model `accounts/fireworks/models/deepseek-v4p1-flash-1017`, prompt version 2, parser `pdfium`.
-- Started 2026-12-13 19:07 UTC, ceiling $0.65.
-- Contracts answered: **50 of 50** (50 valid). A contract without a record counts as null on every field, so what CUAD has in it is missed.
-- Cost at list price: $0.3367, $6.73 per 1,000 contracts. Spent in this run: $0.3367; the rest came from the cache.
-- Seconds per contract: mean 6.0, median 5.8, 95th percentile 9.2.
+- Started 2026-12-13 19:07 UTC, ceiling per worker $0.65.
+- Contracts answered: **50 of 50**.
+- Micro F1 84.3, precision 82.3, recall 86.4, macro F1 77.6 (percent).
+- Matched 623, extra 134, missed 98. Skipped field cases: 28.
+- Passed automated checks: 50. Of those, 47 differed from CUAD on at least one scored answer.
+- Model cost at list price: $0.3367, $6.73 per 1,000 contracts.
+- Fully cached: 0. Seconds per record with new calls: median 5.8, 95th percentile 9.2.
+- New model calls at list price: $0.3367.
 
-Scores are percentages, each with its 95% interval.
+Missing records count as empty answers. Scores are percentages with 95% intervals.
 
 ## Overall
 
@@ -108,9 +112,9 @@ None.
 | needs_review | 0 | 0.0 |
 | failed | 0 | 0.0 |
 
-**Straight-through rate: 100.0%**. 50 of 50 contracts ended valid or repaired, and need no reviewer.
+**Straight-through rate: 100.0%**. 50 of 50 contracts passed automated checks (valid or repaired).
 
-Every contract was sent whole, in one request.
+No split inputs recorded.
 
 ### First answers against final ones
 
@@ -133,7 +137,7 @@ A contract with no repair counts the same on both sides. A change is in points, 
 |---|---|---|---|---|
 | valid or repaired | 50 | 82.3 (79.2 to 85.0) | 86.4 (82.7 to 89.6) | 84.3 (81.5 to 86.8) |
 
-No record needs review, so there is nothing to compare.
+A review flag identifies a failed check. Both groups can contain errors.
 
 ### What the repairs took
 

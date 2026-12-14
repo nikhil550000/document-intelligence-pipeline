@@ -6,7 +6,7 @@ from pathlib import Path
 import pytest
 
 from docintel.domain.fields import ALL_FIELDS, FieldType
-from docintel.evaluation.intervals import Interval, ScoreIntervals
+from docintel.evaluation.intervals import Interval
 from docintel.evaluation.metrics import Scores
 from docintel.evaluation.report import (
     ContractResult,
@@ -16,9 +16,7 @@ from docintel.evaluation.report import (
     export_run,
 )
 from docintel.evaluation.validation_report import (
-    Group,
     compute_validation,
-    describe_flag,
     validation_lines,
 )
 
@@ -215,10 +213,7 @@ def test_the_section_says_what_was_computed(folder: Path) -> None:
     assert "| grounding | quote_not_found | error | 3 | 2 |" in markdown
     assert "| needs_review | 1 | 20.0 |" in markdown
     assert "**Straight-through rate: 60.0%**" in markdown
-    assert (
-        "Split into parts, as too long for one request: 2 contracts, in 5 parts,"
-        " at most 3 in one." in markdown
-    )
+    assert "Contracts split: 2 across 5 parts, at most 3 in one." in markdown
     assert "| Micro | 66.7 / 57.1 / 61.5 | 83.3 / 71.4 / 76.9 | +16.7 (" in markdown
     # The mean over the two fields that have any counts.
     assert "| Macro | 66.7 / 58.3 / 61.9 | 83.3 / 70.8 / 76.2 | +16.7 (" in markdown
@@ -264,37 +259,8 @@ def test_a_run_without_repairs_shows_a_change_of_zero(tmp_path: Path) -> None:
     markdown = "\n".join(validation_lines(report))
     assert "The checks found nothing." in markdown
     assert "**Straight-through rate: 100.0%**" in markdown
-    assert "Every contract was sent whole, in one request." in markdown
+    assert "No split inputs recorded." in markdown
     assert "Left out: the 41 of 41 fields that score the same" in markdown
-    assert "No record needs review" in markdown
+    assert "Both groups can contain errors" in markdown
+    assert "need no reviewer" not in markdown
     assert "No repair was answered." in markdown
-
-
-def group(contracts: int, low: float, high: float) -> Group:
-    """Some contracts whose F1 is between the two, with made-up other scores."""
-    f1 = Interval(low=low, high=high, draws=1000)
-    return Group(
-        contracts, Scores(0.5, 0.5, (low + high) / 2), ScoreIntervals(None, None, f1)
-    )
-
-
-OTHERS = group(contracts=80, low=0.80, high=0.86)
-
-
-@pytest.mark.parametrize(
-    ("needs_review", "others", "verdict"),
-    [
-        (group(12, 0.60, 0.79), OTHERS, "clearly worse than the others"),
-        # The two intervals share 80.
-        (group(12, 0.60, 0.80), OTHERS, "not clearly worse than the others"),
-        (group(12, 0.85, 0.95), OTHERS, "the flag is not doing its job"),
-        (group(9, 0.10, 0.20), OTHERS, "too few to tell"),
-        (None, OTHERS, "No record needs review"),
-        (group(12, 0.60, 0.79), None, "Every record needs review"),
-    ],
-)
-def test_the_flag_does_its_job_when_the_records_it_marks_are_clearly_worse(
-    needs_review: Group | None, others: Group | None, verdict: str
-) -> None:
-    """Clearly worse is an F1 whose whole interval is below that of the others."""
-    assert verdict in describe_flag(needs_review, others)

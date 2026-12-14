@@ -103,7 +103,7 @@ None.
 | needs_review | 4 | 80.0 |
 | failed | 0 | 0.0 |
 
-**Straight-through rate: 20.0%**. 1 of 5 contracts ended valid or repaired, and need no reviewer.
+**Straight-through rate: 20.0%**. 1 of 5 contracts passed automated checks (valid or repaired).
 
 ### First answers against final ones
 
@@ -128,7 +128,7 @@ A contract with no repair counts the same on both sides. A change is in points, 
 | needs review | 4 | 75.4 (67.7 to 83.3) | 86.8 (70.7 to 100.0) | 80.7 (70.1 to 90.9) |
 | valid or repaired | 1 | 73.3 (73.3 to 73.3) | 78.6 (78.6 to 78.6) | 75.9 (75.9 to 75.9) |
 
-Records that need review: 4. That is too few to tell whether they are worse than the others.
+Passed automated checks: 1. Of those, 1 differed from CUAD on at least one scored answer.
 
 ### What the repairs took
 

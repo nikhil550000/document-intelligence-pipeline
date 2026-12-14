@@ -33,9 +33,6 @@ from docintel.evaluation.report import (
 )
 from docintel.evaluation.scoring import CountsByContract
 
-# An interval drawn from fewer records than this says little about them.
-FEWEST_TO_COMPARE = 10
-
 
 @dataclass(frozen=True)
 class Comparison:
@@ -87,7 +84,7 @@ class ValidationReport:
     # Only the contracts that had a repair, or None when none had.
     repaired_contracts: Comparison | None
     needs_review: Group | None
-    # The valid and the repaired, which need no reviewer.
+    # Records that passed automated checks.
     others: Group | None
     repairs: Repairs
 
@@ -103,11 +100,15 @@ def compute_validation(folder: Path) -> ValidationReport:
         statuses = database.execute(
             "SELECT contract, status FROM read_parquet($contracts)", contracts_file
         ).fetchall()
-        split = database.execute(
-            "SELECT count(*), coalesce(sum(parts), 0), coalesce(max(parts), 0)"
-            " FROM read_parquet($contracts) WHERE parts > 1",
-            contracts_file,
-        ).fetchone()
+        # Exports made before splitting was introduced have no parts column.
+        columns = database.read_parquet(contracts_file["contracts"]).columns
+        split = (0, 0, 0)
+        if "parts" in columns:
+            split = database.execute(
+                "SELECT count(*), coalesce(sum(parts), 0), coalesce(max(parts), 0)"
+                " FROM read_parquet($contracts) WHERE parts > 1",
+                contracts_file,
+            ).fetchall()[0]
         repaired = database.execute(
             "SELECT contract FROM read_parquet($outputs) WHERE kind = 'repair'",
             outputs_file,
@@ -127,7 +128,7 @@ def compute_validation(folder: Path) -> ValidationReport:
             outputs_file,
         ).fetchone()
     # An aggregate without GROUP BY always gives one row.
-    assert repairs is not None and split is not None
+    assert repairs is not None
 
     with_repair = [contract for (contract,) in repaired]
     needs_review = []
@@ -211,7 +212,7 @@ def problem_lines(report: ValidationReport) -> list[str]:
 
 
 def status_lines(report: ValidationReport) -> list[str]:
-    """Writes how the contracts ended, and how many of them need no reviewer."""
+    """Writes how the contracts ended, and how many passed the automated checks."""
     attempted = report.statuses.total()
     rows = []
     for status in ("valid", "repaired", "needs_review", "failed"):
@@ -223,7 +224,7 @@ def status_lines(report: ValidationReport) -> list[str]:
     lines += [
         "",
         f"**Straight-through rate: {percent(passed / attempted)}%**. {passed} of"
-        f" {attempted} contracts ended valid or repaired, and need no reviewer.",
+        f" {attempted} contracts passed automated checks (valid or repaired).",
         "",
         split_line(report),
     ]
@@ -231,12 +232,12 @@ def status_lines(report: ValidationReport) -> list[str]:
 
 
 def split_line(report: ValidationReport) -> str:
-    """Says how many contracts were too long for one request, and so split."""
+    """Summarize recorded splits independently of retries and repair calls."""
     if report.split_contracts == 0:
-        return "Every contract was sent whole, in one request."
+        return "No split inputs recorded."
     return (
-        f"Split into parts, as too long for one request: {report.split_contracts}"
-        f" contracts, in {report.split_parts} parts, at most {report.most_parts} in"
+        f"Contracts split: {report.split_contracts}"
+        f" across {report.split_parts} parts, at most {report.most_parts} in"
         " one. Each part was answered and checked on its own, and the merged record"
         " checked again."
     )
@@ -343,36 +344,8 @@ def review_lines(report: ValidationReport) -> list[str]:
         "",
         *table(header, rows),
         "",
-        describe_flag(report.needs_review, report.others),
+        "A review flag identifies a failed check. Both groups can contain errors.",
     ]
-
-
-def describe_flag(needs_review: Group | None, others: Group | None) -> str:
-    """Says whether the records that need review are clearly worse than the others.
-
-    If they are not, a reviewer is sent to records no worse than those let through.
-    """
-    if needs_review is None:
-        return "No record needs review, so there is nothing to compare."
-    if others is None:
-        return "Every record needs review, so there is nothing to compare them with."
-    flagged_f1 = needs_review.intervals.f1
-    others_f1 = others.intervals.f1
-    too_few = needs_review.contracts < FEWEST_TO_COMPARE
-    if too_few or flagged_f1 is None or others_f1 is None:
-        return (
-            f"Records that need review: {needs_review.contracts}. That is too few to"
-            " tell whether they are worse than the others."
-        )
-    if flagged_f1.high < others_f1.low:
-        return (
-            "The records that need review are clearly worse than the others: the"
-            " interval of their F1 lies below that of the others."
-        )
-    return (
-        "The records that need review are not clearly worse than the others, so the"
-        " flag is not doing its job."
-    )
 
 
 def repair_lines(report: ValidationReport) -> list[str]:

@@ -43,34 +43,34 @@ def add_up_by_field(counts_by_contract: list[dict[str, Counts]]) -> dict[str, Co
     Returns:
         The counts of every field. A field skipped in every contract has none.
     """
-    counts_by_field = {}
-    for field in ALL_FIELDS:
-        counts_of_field = []
-        for contract_counts in counts_by_contract:
-            if field.name in contract_counts:
-                counts_of_field.append(contract_counts[field.name])
-        counts_by_field[field.name] = add_counts(counts_of_field)
-    return counts_by_field
+    return {
+        field.name: add_counts(
+            [row[field.name] for row in counts_by_contract if field.name in row]
+        )
+        for field in ALL_FIELDS
+    }
 
 
 def score_report(counts_by_field: dict[str, Counts]) -> Report:
     """Computes the scores of one set of answers from the counts of every field."""
-    scores_by_field = {}
-    for field_name, field_counts in counts_by_field.items():
-        scores_by_field[field_name] = scores_from_counts(field_counts)
-
-    scores_by_field_type = {}
-    for field_type in FieldType:
-        counts_of_type = []
-        for field in ALL_FIELDS:
-            if field.type == field_type:
-                counts_of_type.append(counts_by_field[field.name])
-        type_counts = add_counts(counts_of_type)
-        scores_by_field_type[field_type] = scores_from_counts(type_counts)
-
+    scores_by_field = {
+        name: scores_from_counts(counts) for name, counts in counts_by_field.items()
+    }
+    scores_by_field_type = {
+        kind: scores_from_counts(counts)
+        for kind, counts in counts_by_type(counts_by_field).items()
+    }
     micro = scores_from_counts(add_counts(list(counts_by_field.values())))
     macro = mean_scores(list(scores_by_field.values()))
     return Report(scores_by_field, scores_by_field_type, micro, macro)
+
+
+def counts_by_type(counts_by_field: dict[str, Counts]) -> dict[FieldType, Counts]:
+    """Group counts by the type of each field in the catalogue."""
+    groups: dict[FieldType, list[Counts]] = {kind: [] for kind in FieldType}
+    for field in ALL_FIELDS:
+        groups[field.type].append(counts_by_field[field.name])
+    return {kind: add_counts(group) for kind, group in groups.items()}
 
 
 def add_counts(counts_list: list[Counts]) -> Counts:
@@ -97,49 +97,27 @@ def is_low_support(counts: Counts) -> bool:
 
 
 def scores_from_counts(counts: Counts) -> Scores:
-    """Computes precision, recall and F1 from counts."""
-    true_positives = counts.true_positives
-    answers_given = true_positives + counts.false_positives
-
-    # No answer given: the score says nothing, so it is not 0, which would mean
-    # every answer was wrong.
-    precision = None
-    if answers_given > 0:
-        precision = true_positives / answers_given
-
-    recall = None
-    if support(counts) > 0:
-        recall = true_positives / support(counts)
-
-    # The same number as 2PR / (P + R), and still defined when only one of the two
-    # is: a field with answers to find and none given has F1 0.
-    f1 = None
-    every_count = 2 * true_positives + counts.false_positives + counts.false_negatives
-    if every_count > 0:
-        f1 = 2 * true_positives / every_count
-    return Scores(precision, recall, f1)
+    """Compute the three scores, leaving a score undefined for a zero denominator."""
+    matched = counts.true_positives
+    predicted = matched + counts.false_positives
+    expected = support(counts)
+    return Scores(
+        precision=matched / predicted if predicted else None,
+        recall=matched / expected if expected else None,
+        f1=2 * matched / (predicted + expected) if predicted + expected else None,
+    )
 
 
 def mean_scores(scores_list: list[Scores]) -> Scores:
-    """Takes the plain mean of each score, over the fields where it is defined."""
-    precisions = []
-    recalls = []
-    f1s = []
-    for scores in scores_list:
-        precisions.append(scores.precision)
-        recalls.append(scores.recall)
-        f1s.append(scores.f1)
+    """Each mean includes just the fields where that score is defined."""
     return Scores(
-        mean_of_defined(precisions), mean_of_defined(recalls), mean_of_defined(f1s)
+        mean_of_defined([s.precision for s in scores_list]),
+        mean_of_defined([s.recall for s in scores_list]),
+        mean_of_defined([s.f1 for s in scores_list]),
     )
 
 
 def mean_of_defined(values: list[float | None]) -> float | None:
-    """Takes the mean of the values that are not None, or gives None if all are."""
-    defined = []
-    for value in values:
-        if value is not None:
-            defined.append(value)
-    if not defined:
-        return None
-    return mean(defined)
+    """Return the mean, or None when no field has a score."""
+    defined = [value for value in values if value is not None]
+    return mean(defined) if defined else None

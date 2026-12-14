@@ -16,10 +16,11 @@ from docintel.evaluation.intervals import (
 )
 from docintel.evaluation.report import (
     SCORES_FILE,
-    SqlReport,
+    RunReport,
     compute_report,
     counts_from_file,
     percent,
+    seconds,
     table,
     with_interval,
 )
@@ -36,7 +37,7 @@ class RunResult:
     """One run's scores, intervals and costs, read from its exported files."""
 
     name: str
-    report: SqlReport
+    report: RunReport
     intervals: IntervalReport
     counts_by_contract: CountsByContract
 
@@ -82,15 +83,15 @@ def cost_per_contract(result: RunResult) -> Decimal:
 
 def reading_cost_per_contract(result: RunResult) -> Decimal:
     """What the machine time of reading one contract's text cost."""
-    seconds = Decimal(result.report.parse_seconds) / result.report.attempted
-    return seconds * MACHINE_USD_PER_HOUR / 3600
+    if result.report.parse_seconds is None:
+        raise ValueError(f"{result.name} has no parser time for cost comparison")
+    duration = Decimal(result.report.parse_seconds) / result.report.attempted
+    return duration * MACHINE_USD_PER_HOUR / 3600
 
 
 def straight_through_rate(result: RunResult) -> float:
-    """The share of contracts that ended valid or repaired, needing no reviewer."""
-    statuses = result.report.statuses
-    passed = statuses.get("valid", 0) + statuses.get("repaired", 0)
-    return passed / result.report.attempted
+    """The share of contracts that passed the automated checks."""
+    return result.report.passed / result.report.attempted
 
 
 def decide(results: list[RunResult]) -> Verdict:
@@ -141,6 +142,7 @@ def write_comparison(
     header += [
         "Cost per 1,000",
         "Of it, reading",
+        "Fully cached",
         "Seconds, median",
         "Seconds, 95th",
         "Straight-through",
@@ -167,8 +169,9 @@ def write_comparison(
         cells += [
             f"${per_thousand:.2f}",
             f"${reading_per_thousand:.2f}",
-            f"{report.seconds_median:.1f}",
-            f"{report.seconds_95th:.1f}",
+            str(report.cached),
+            seconds(report.seconds_median),
+            seconds(report.seconds_95th),
             f"{percent(straight_through)}%",
         ]
         rows.append(cells)
@@ -181,6 +184,7 @@ def write_comparison(
                 *type_f1s,
                 per_thousand,
                 reading_per_thousand,
+                report.cached,
                 report.seconds_median,
                 report.seconds_95th,
                 straight_through,
@@ -194,9 +198,9 @@ def write_comparison(
         "F1 in percent, with its 95% interval from the contracts drawn again."
         " Cost per 1,000 contracts: the model at list price, for every answer,"
         " cached or not, and the machine time of reading the text, at"
-        f" ${MACHINE_USD_PER_HOUR} an hour. Seconds per"
-        " contract, from the start of parsing to the stored record; a parser's"
-        " time is the time it took when its text was stored.",
+        f" ${MACHINE_USD_PER_HOUR} an hour. Times include parsing and cover only"
+        " records with at least one new model call. A dash means none."
+        " Straight-through is the share passing automated checks.",
         "",
         "## Winner",
         "",
@@ -210,8 +214,9 @@ def write_comparison(
     csv_header += [
         "cost_per_thousand_usd",
         "reading_per_thousand_usd",
-        "seconds_median",
-        "seconds_95th",
+        "fully_cached",
+        "uncached_seconds_median",
+        "uncached_seconds_95th",
         "straight_through_rate",
     ]
     with (folder / "comparison.csv").open("w", encoding="utf-8", newline="") as file:

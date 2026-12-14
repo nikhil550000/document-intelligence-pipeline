@@ -285,10 +285,7 @@ def test_a_contract_in_parts_is_scored_on_its_parts_first_answers_merged(
         ("a.pdf", "merged", "merge", "parts_disagree", "effective_date", "warning")
     ]
     markdown = (folder / "report.md").read_text(encoding="utf-8")
-    assert (
-        "Split into parts, as too long for one request: 1 contracts, in 2 parts,"
-        " at most 2 in one." in markdown
-    )
+    assert "Contracts split: 1 across 2 parts, at most 2 in one." in markdown
 
 
 def test_a_run_that_did_not_finish_is_not_reported(

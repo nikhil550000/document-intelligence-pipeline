@@ -1,9 +1,9 @@
 # a1-shortlist-dev-rest: uncapped liability, change of control or non-compete
 
-- `pdfium-deepseek-flash-dev-rest-01a270e5-ccad-7d02-a40b-f6ff81e432c9`: 46 contracts, model cost $0.32 at list price, median 0.07 s a contract.
-- `pdfium-deepseek-flash-v3-dev-rest-01a270e5-c5f0-7ac1-8eb5-6ab02c1c7b15`: 46 contracts, model cost $0.31 at list price, median 6.06 s a contract.
+- `pdfium-deepseek-flash-dev-rest-01a270e5-ccad-7d02-a40b-f6ff81e432c9` covered 46 contracts (46 fully cached) for $0.32. No new answers to time.
+- `pdfium-deepseek-flash-v3-dev-rest-01a270e5-c5f0-7ac1-8eb5-6ab02c1c7b15` covered 46 contracts (0 fully cached) for $0.31. Median per fresh record was 6.06 s.
 
-An answer from the cache takes no model time.
+Costs include cached answers at list price. Times include parsing and exclude failures and fully cached records.
 
 | Run | List | Found | Extra | Missed | Cleared | Unresolved | To open | Opened per contract found | Precision | Recall | F1 |
 |---|---|---|---|---|---|---|---|---|---|---|---|
