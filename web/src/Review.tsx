@@ -3,6 +3,7 @@ import { Document, Page, pdfjs } from "react-pdf";
 import "react-pdf/dist/Page/TextLayer.css";
 
 import { ApiError, correctField, deleteDocument, getPdf, type Answer, type Quote, type Upload } from "./api";
+import { StateTag, clauseName } from "./Contracts";
 import { findQuote, markedHtml, type Finding, type PageText } from "./evidence";
 
 // Served from this page's own address, not from a CDN, so no other site's script runs here.
@@ -28,7 +29,7 @@ const KINDS: Record<string, Kind> = {
 };
 
 const LABELS: Record<string, string> = {
-  expiration_date: "expiration date (end of the initial term)",
+  expiration_date: "Expiration date (end of the initial term)",
 };
 
 const UNITS = ["days", "months", "years"];
@@ -66,7 +67,7 @@ function shown(value: unknown, kind: Kind): string {
 }
 
 function labelOf(field: string): string {
-  return LABELS[field] ?? field.replaceAll("_", " ");
+  return LABELS[field] ?? clauseName(field);
 }
 
 /** Reads the text of a page and of the one after it, which a quote may run into. */
@@ -211,51 +212,67 @@ export default function Review({
   const recordFlags = upload.flagged.filter((flag) => flag.field === null);
 
   return (
-    <div className="review">
-      <section className="pdf" ref={pdfPane}>
+    <main className="review">
+      <section className="desk pdf" ref={pdfPane} aria-label="The contract">
         {quote !== null && <EvidenceNote quote={quote} finding={finding} />}
         {fileProblem !== null && <p className="problem">{fileProblem}</p>}
         {file !== null && (
-          <Document file={file} onLoadSuccess={setPdf}>
+          <Document file={file} onLoadSuccess={setPdf} loading={<p className="desk-note">Opening the PDF…</p>}>
             {pdf !== null && (
-              <nav className="pages">
+              <nav className="pages" aria-label="Pages">
                 <button disabled={pageNumber <= 1} onClick={() => setPageNumber(pageNumber - 1)}>
-                  Previous
+                  Previous page
                 </button>
                 <span>
                   Page {pageNumber} of {pdf.numPages}
                 </span>
                 <button disabled={pageNumber >= pdf.numPages} onClick={() => setPageNumber(pageNumber + 1)}>
-                  Next
+                  Next page
                 </button>
               </nav>
             )}
-            <Page
-              pageNumber={pageNumber}
-              width={pageWidth}
-              renderAnnotationLayer={false}
-              customTextRenderer={renderText}
-              onRenderTextLayerSuccess={scrollToMark}
-            />
+            <div className="page-sheet">
+              <Page
+                pageNumber={pageNumber}
+                width={pageWidth}
+                renderAnnotationLayer={false}
+                customTextRenderer={renderText}
+                onRenderTextLayerSuccess={scrollToMark}
+              />
+            </div>
           </Document>
         )}
       </section>
 
-      <section className="record">
-        <h1>{upload.file_name}</h1>
-        <p>Status: {upload.status?.replaceAll("_", " ")}</p>
-        <p className="actions">
-          {confirmingDelete ? (
-            <>
-              <button className="danger" onClick={remove}>
-                Delete for good
+      <section className="record" aria-labelledby="record-heading">
+        <header className="record-head">
+          <h1 id="record-heading" className="file-name">
+            {upload.file_name}
+          </h1>
+          <div className="record-meta">
+            <StateTag state={upload.state} status={upload.status} />
+            <span className="hint">
+              {upload.flagged.length > 0
+                ? `${flaggedFields.size} ${flaggedFields.size === 1 ? "answer" : "answers"} flagged for a person to check`
+                : "Nothing flagged"}
+              {upload.corrected.length > 0 && `, ${upload.corrected.length} corrected`}
+            </span>
+            {confirmingDelete ? (
+              <span className="delete-confirm">
+                <button className="text-button danger" onClick={remove}>
+                  Delete for good
+                </button>
+                <button className="text-button" onClick={() => setConfirmingDelete(false)}>
+                  Keep
+                </button>
+              </span>
+            ) : (
+              <button className="text-button" onClick={() => setConfirmingDelete(true)}>
+                Delete this contract
               </button>
-              <button onClick={() => setConfirmingDelete(false)}>Keep</button>
-            </>
-          ) : (
-            <button onClick={() => setConfirmingDelete(true)}>Delete this contract</button>
-          )}
-        </p>
+            )}
+          </div>
+        </header>
         {field === null && saveProblem !== null && <p className="problem">{saveProblem}</p>}
         {recordFlags.map((flag, index) => (
           <p key={index} className="problem">
@@ -270,8 +287,18 @@ export default function Review({
             const corrected = upload.corrected.includes(name);
             const modelValue = corrected ? upload.model_answers[name] : value;
             const selected = name === field;
+            const flagged = flaggedFields.has(name);
+            // A confirmation is a correction with the model's own value: nothing changed.
+            const changed = corrected && JSON.stringify(modelValue) !== JSON.stringify(value);
+            const classes = ["field-item"];
+            if (selected) {
+              classes.push("selected");
+            }
+            if (flagged) {
+              classes.push("flagged");
+            }
             return (
-              <li key={name} className={selected ? "selected" : undefined}>
+              <li key={name} className={classes.join(" ")}>
                 <button
                   className="field"
                   aria-expanded={selected}
@@ -281,10 +308,15 @@ export default function Review({
                     setSaveProblem(null);
                   }}
                 >
-                  <span className="name">{labelOf(name)}</span>
-                  <span className="value">{shown(value, kind)}</span>
-                  {flaggedFields.has(name) && <span className="badge flagged">flagged</span>}
-                  {corrected && <span className="badge">corrected</span>}
+                  <span className="field-name">
+                    {labelOf(name)}
+                    {flagged && <span className="flag-note">flagged</span>}
+                  </span>
+                  <span className={`field-value value-${kind}`}>
+                    {changed && <del title="The model's answer">{shown(modelValue, kind)}</del>}
+                    {changed ? <ins title="Corrected by a reviewer">{shown(value, kind)}</ins> : shown(value, kind)}
+                    {corrected && !changed && <span className="confirmed">confirmed</span>}
+                  </span>
                 </button>
                 {selected && (
                   <div className="details">
@@ -295,20 +327,33 @@ export default function Review({
                           {flag.message}
                         </p>
                       ))}
-                    {corrected && <p>The model's answer: {shown(modelValue, kind)}</p>}
-                    <p className="note">The model's evidence{answer.evidence.length === 0 && ": none given"}</p>
+                    <p className="details-label">
+                      {answer.evidence.length === 0
+                        ? "The model gave no quote for this answer."
+                        : "The model's evidence. Choose a quote to see it on its page."}
+                    </p>
                     <ul className="quotes">
                       {answer.evidence.map((item, index) => (
                         <li key={index}>
-                          <button className={item === quote ? "quote selected" : "quote"} onClick={() => showQuote(item)}>
-                            <span className="page">{item.page === null ? "not found" : `page ${item.page}`}</span>
-                            {item.text}
+                          <button
+                            className={item === quote ? "quote selected" : "quote"}
+                            aria-pressed={item === quote}
+                            onClick={() => showQuote(item)}
+                          >
+                            <span className="quote-text">{item.text}</span>
+                            <span className={item.page === null ? "quote-page missing" : "quote-page"}>
+                              {item.page === null ? "Not found in the contract" : `Page ${item.page}`}
+                            </span>
                           </button>
                         </li>
                       ))}
                     </ul>
-                    <button onClick={() => save(name, modelValue)}>Confirm the model's answer</button>
-                    <Editor key={name} kind={kind} value={value} onSave={(corrected) => save(name, corrected)} />
+                    <div className="decide">
+                      <button className="primary" onClick={() => save(name, modelValue)}>
+                        Confirm {corrected ? "the model's answer" : "this answer"}
+                      </button>
+                      <Editor key={name} kind={kind} value={value} onSave={(corrected) => save(name, corrected)} />
+                    </div>
                     {saveProblem !== null && <p className="problem">{saveProblem}</p>}
                   </div>
                 )}
@@ -316,8 +361,65 @@ export default function Review({
             );
           })}
         </ul>
+        <Trace upload={upload} />
       </section>
-    </div>
+    </main>
+  );
+}
+
+/** Where the record came from, and every correction made to it. */
+function Trace({ upload }: { upload: Upload }) {
+  const source = upload.source;
+  if (source === null) {
+    return null;
+  }
+  return (
+    <section className="trace" aria-labelledby="trace-heading">
+      <h2 id="trace-heading">How this record was made</h2>
+      <dl>
+        <dt>Read by</dt>
+        <dd>
+          {source.parser}
+          {source.parser_version !== null && ` ${source.parser_version}`}
+        </dd>
+        <dt>Answered by</dt>
+        <dd>
+          {source.model.split("/").pop()}, prompt version {source.prompt_version}
+        </dd>
+        <dt>Run</dt>
+        <dd className="code">{source.run_id}</dd>
+        <dt>Code</dt>
+        <dd className="code">{source.git_commit.slice(0, 12)}</dd>
+        <dt>PDF fingerprint</dt>
+        <dd className="code" title={source.pdf_sha256}>
+          SHA-256 {source.pdf_sha256.slice(0, 16)}…
+        </dd>
+      </dl>
+      {upload.corrections.length > 0 && (
+        <>
+          <h3>Corrections, oldest first</h3>
+          <ol className="history">
+            {upload.corrections.map((entry, index) => {
+              const kind = kindOf(entry.field);
+              const same = JSON.stringify(entry.model_value) === JSON.stringify(entry.corrected_value);
+              return (
+                <li key={index}>
+                  <time dateTime={entry.made_at}>{new Date(entry.made_at).toLocaleString()}</time>
+                  <span className="history-field">{labelOf(entry.field)}</span>
+                  {same ? (
+                    <span>confirmed as {shown(entry.corrected_value, kind)}</span>
+                  ) : (
+                    <span>
+                      <del>{shown(entry.model_value, kind)}</del> <ins>{shown(entry.corrected_value, kind)}</ins>
+                    </span>
+                  )}
+                </li>
+              );
+            })}
+          </ol>
+        </>
+      )}
+    </section>
   );
 }
 
@@ -387,6 +489,7 @@ function Editor({ kind, value, onSave }: { kind: Kind; value: unknown; onSave: (
         onSave(corrected());
       }}
     >
+      <span className="visually-hidden">Or correct it:</span>
       {kind === "clause" && (
         <select aria-label="Present" value={choice} onChange={(event) => setChoice(event.target.value)}>
           <option value="yes">yes</option>

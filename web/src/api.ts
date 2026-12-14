@@ -12,6 +12,21 @@ export type Answer = {
 
 export type Flag = { field: string | null; rule: string; message: string };
 
+/** The file, and what read and answered it. */
+export type Source = {
+  pdf_sha256: string;
+  run_id: string;
+  parser: string;
+  parser_version: string | null;
+  model: string;
+  prompt_version: string;
+  code_sha256: string | null;
+  git_commit: string;
+};
+
+/** One correction of a field, oldest first. */
+export type CorrectionMade = { field: string; model_value: unknown; corrected_value: unknown; made_at: string };
+
 export type Upload = {
   id: string;
   file_name: string;
@@ -23,6 +38,8 @@ export type Upload = {
   flagged: Flag[];
   corrected: string[];
   model_answers: Record<string, unknown>;
+  source: Source | null;
+  corrections: CorrectionMade[];
 };
 
 /** One line of the client's list of documents. */
@@ -38,6 +55,17 @@ export type UploadSummary = {
 export type DocumentPage = { documents: UploadSummary[]; next_after: string | null };
 
 export type ClauseCount = { clause: string; contracts: number };
+
+/** A client's portfolio in numbers, each read from the current values. */
+export type Totals = {
+  // Documents with a record: the denominator of every clause count.
+  contracts: number;
+  clauses: ClauseCount[];
+  documents: number;
+  states: Record<Upload["state"], number>;
+  statuses: Record<string, number>;
+  expirations: { years: { year: number; contracts: number }[]; perpetual: number; none: number };
+};
 
 /** A refusal from the API, with its status and its reason in words. */
 export class ApiError extends Error {
@@ -114,9 +142,15 @@ export async function listDocuments(filters: Record<string, string>, after: stri
   return response.json();
 }
 
-export async function countClauses(): Promise<ClauseCount[]> {
+export async function readTotals(): Promise<Totals> {
   const response = await send("/v1/analytics/clauses");
-  return (await response.json()).clauses;
+  return response.json();
+}
+
+/** Every contract matching the filters, as a CSV of their current values. */
+export async function exportCsv(filters: Record<string, string>): Promise<Blob> {
+  const response = await send(`/v1/documents.csv?${new URLSearchParams(filters)}`);
+  return response.blob();
 }
 
 export async function retryDocument(id: string): Promise<Upload> {

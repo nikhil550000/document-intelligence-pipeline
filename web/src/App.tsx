@@ -1,21 +1,39 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 
 import { ApiError, forgetKey, getDocument, saveKey, savedKey, uploadPdf, type Upload } from "./api";
-import Contracts, { type Sent } from "./Contracts";
+import Contracts, { NO_FILTERS, type Filters, type Sent } from "./Contracts";
+import Portfolio from "./Portfolio";
 import Review from "./Review";
 import { failedOutcome, sentOutcome, type Outcome } from "./uploads";
 
 // 20 of a client's 60 requests a minute, while a contract is read and answered.
 const SECONDS_BETWEEN_ASKS = 3;
 
-function documentInAddress(): string | null {
-  return new URLSearchParams(window.location.search).get("document");
+type Place = { view: "contracts" | "portfolio" } | { view: "document"; documentId: string };
+
+function placeInAddress(): Place {
+  const query = new URLSearchParams(window.location.search);
+  const documentId = query.get("document");
+  if (documentId !== null) {
+    return { view: "document", documentId };
+  }
+  return { view: query.get("view") === "portfolio" ? "portfolio" : "contracts" };
 }
 
-/** The page: the client's key, then its contracts, each one reviewed beside its PDF. */
+function addressOf(place: Place): string {
+  if (place.view === "document") {
+    return `/?document=${encodeURIComponent(place.documentId)}`;
+  }
+  return place.view === "portfolio" ? "/?view=portfolio" : "/";
+}
+
+/** The page: the client's key, then its contracts and portfolio, each contract reviewed beside its PDF. */
 export default function App() {
   const [key, setKey] = useState(savedKey());
-  const [documentId, setDocumentId] = useState(documentInAddress());
+  const [place, setPlace] = useState(placeInAddress());
+  // Kept here, so a count opened in the portfolio filters the list.
+  const [filters, setFilters] = useState<Filters>(NO_FILTERS);
+  const [filtersChosen, setFiltersChosen] = useState(0);
   // Kept here, so files go on being sent while a contract is open.
   const [sent, setSent] = useState<Sent[]>([]);
   // One file at a time, across every batch chosen.
@@ -23,15 +41,26 @@ export default function App() {
   const nextKey = useRef(0);
 
   useEffect(() => {
-    // Back and forward between an upload and its document.
-    const follow = () => setDocumentId(documentInAddress());
+    // Back and forward between the views and a document.
+    const follow = () => setPlace(placeInAddress());
     window.addEventListener("popstate", follow);
     return () => window.removeEventListener("popstate", follow);
   }, []);
 
-  function open(id: string | null) {
-    window.history.pushState(null, "", id === null ? "/" : `/?document=${encodeURIComponent(id)}`);
-    setDocumentId(id);
+  function go(next: Place) {
+    window.history.pushState(null, "", addressOf(next));
+    setPlace(next);
+    window.scrollTo(0, 0);
+  }
+
+  function openDocument(documentId: string) {
+    go({ view: "document", documentId });
+  }
+
+  function openList(chosen: Filters) {
+    setFilters(chosen);
+    setFiltersChosen((count) => count + 1);
+    go({ view: "contracts" });
   }
 
   // The same function on every render, so what depends on it is not started again.
@@ -72,7 +101,7 @@ export default function App() {
 
   if (key === null) {
     return (
-      <KeyForm
+      <Welcome
         onKey={(entered) => {
           saveKey(entered);
           setKey(entered);
@@ -80,45 +109,131 @@ export default function App() {
       />
     );
   }
+  const onPortfolio = place.view === "portfolio";
   return (
     <>
-      <header>
-        <strong>Contract review</strong>
-        {documentId !== null && <button onClick={() => open(null)}>All contracts</button>}
-        <button onClick={signOut}>Forget key</button>
+      <header className="bar">
+        <Wordmark />
+        <nav aria-label="Views">
+          <a
+            href="/"
+            aria-current={onPortfolio ? undefined : "page"}
+            onClick={(event) => {
+              event.preventDefault();
+              go({ view: "contracts" });
+            }}
+          >
+            Contracts
+          </a>
+          <a
+            href="/?view=portfolio"
+            aria-current={onPortfolio ? "page" : undefined}
+            onClick={(event) => {
+              event.preventDefault();
+              go({ view: "portfolio" });
+            }}
+          >
+            Portfolio
+          </a>
+        </nav>
+        <button className="quiet" onClick={signOut}>
+          Forget key
+        </button>
       </header>
-      {documentId === null ? (
-        <Contracts sent={sent} onSend={send} onSendAgain={sendAgain} onOpen={open} onRefused={signOut} />
-      ) : (
-        <Followed key={documentId} documentId={documentId} onRefused={signOut} onDeleted={() => open(null)} />
+      {place.view === "contracts" && (
+        <Contracts
+          key={filtersChosen}
+          filters={filters}
+          onFilters={setFilters}
+          sent={sent}
+          onSend={send}
+          onSendAgain={sendAgain}
+          onOpen={openDocument}
+          onRefused={signOut}
+        />
+      )}
+      {place.view === "portfolio" && <Portfolio onOpenList={openList} onRefused={signOut} />}
+      {place.view === "document" && (
+        <Followed
+          key={place.documentId}
+          documentId={place.documentId}
+          onRefused={signOut}
+          onDeleted={() => go({ view: "contracts" })}
+        />
       )}
     </>
   );
 }
 
-function KeyForm({ onKey }: { onKey: (key: string) => void }) {
+function Wordmark() {
+  return (
+    <span className="wordmark">
+      <span className="wordmark-swipe" aria-hidden="true" />
+      Contract review
+    </span>
+  );
+}
+
+/** The first page: what the service does, shown on a sentence of a contract, and the key. */
+function Welcome({ onKey }: { onKey: (key: string) => void }) {
   const [entered, setEntered] = useState("");
   return (
-    <form
-      className="panel"
-      onSubmit={(event) => {
-        event.preventDefault();
-        onKey(entered.trim());
-      }}
-    >
-      <label>
-        Your API key
-        <input
-          type="password"
-          autoComplete="off"
-          value={entered}
-          onChange={(event) => setEntered(event.target.value)}
-          required
-        />
-      </label>
-      <p className="note">Kept for this tab only, and sent only to this service.</p>
-      <button type="submit">Use key</button>
-    </form>
+    <main className="welcome">
+      <section className="welcome-text">
+        <Wordmark />
+        <h1>Every answer comes with the page it was read from.</h1>
+        <p className="lede">
+          Send contracts as PDFs. Each is read for 41 fields: the parties, its dates, the governing law and 33 kinds
+          of clause. Every answer carries the words it rests on, marked on the page, for you to confirm or correct.
+        </p>
+        <form
+          className="key-form"
+          onSubmit={(event) => {
+            event.preventDefault();
+            onKey(entered.trim());
+          }}
+        >
+          <label htmlFor="key">Your API key</label>
+          <div className="key-row">
+            <input
+              id="key"
+              type="password"
+              autoComplete="off"
+              spellCheck={false}
+              value={entered}
+              onChange={(event) => setEntered(event.target.value)}
+              required
+            />
+            <button type="submit" className="primary">
+              Open your contracts
+            </button>
+          </div>
+          <p className="hint">Kept for this browser tab only, and sent only to this service.</p>
+        </form>
+      </section>
+      <section className="desk welcome-desk" aria-label="An example of an answer and its evidence">
+        <figure className="specimen">
+          <div className="sheet">
+            <p className="sheet-heading">14. Governing law</p>
+            <p>
+              This Agreement and any dispute arising out of it shall be{" "}
+              <mark className="sweep">governed by the laws of the State of New York</mark>, without regard to its
+              conflict of laws principles.
+            </p>
+            <p className="sheet-faded">
+              15. Notices. Any notice under this Agreement shall be in writing and delivered by hand or by courier to
+              the address set out above.
+            </p>
+            <span className="folio">7</span>
+          </div>
+          <figcaption className="annotation">
+            <span className="annotation-field">Governing law</span>
+            <span className="annotation-value">State of New York</span>
+            <span className="annotation-where">Quoted from page 7</span>
+          </figcaption>
+        </figure>
+      </section>
+    </main>
   );
 }
 
@@ -179,19 +294,20 @@ function Followed({
   }, [documentId, ended, onRefused]);
 
   if (upload === null) {
-    return <p className="panel">{problem ?? "Loading…"}</p>;
+    return <p className="waiting-note">{problem ?? "Opening the contract…"}</p>;
   }
   if (upload.state === "failed") {
     return (
-      <p className="panel problem">
-        {upload.file_name} could not be answered: {upload.failure_reason}
+      <p className="waiting-note">
+        <span className="file-name">{upload.file_name}</span> could not be answered: {upload.failure_reason}
       </p>
     );
   }
   if (upload.state !== "succeeded" || upload.record === null) {
     return (
-      <p className="panel">
-        {upload.file_name}: {upload.state === "queued" ? "waiting for a worker" : "being read and answered"}…
+      <p className="waiting-note">
+        <span className="file-name">{upload.file_name}</span>{" "}
+        {upload.state === "queued" ? "is waiting for a worker" : "is being read and answered"}. This page follows it.
         {problem !== null && <span className="problem"> {problem}</span>}
       </p>
     );

@@ -1,10 +1,11 @@
-import { useEffect, useState } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 
 import {
   ApiError,
-  countClauses,
   deleteDocument,
+  exportCsv,
   listDocuments,
+  readTotals,
   retryDocument,
   type ClauseCount,
   type UploadSummary,
@@ -14,62 +15,91 @@ import { describe, type Outcome } from "./uploads";
 /** A file sent from this page, with what became of it. */
 export type Sent = { key: number; file: File; outcome: Outcome };
 
-type Filters = Record<string, string>;
+export type Filters = Record<string, string>;
 
 // 12 of a client's 60 requests a minute, while a listed contract is being answered.
 const SECONDS_BETWEEN_ASKS = 5;
 
-const NO_FILTERS: Filters = {
+export const NO_FILTERS: Filters = {
   party: "",
   governing_law: "",
   clause: "",
+  expiring_from: "",
   expiring_before: "",
+  expiration: "",
   status: "",
   state: "",
 };
 
+function given(filters: Filters): Filters {
+  return Object.fromEntries(Object.entries(filters).filter(([, value]) => value !== ""));
+}
+
+/** A field's name as a reader writes it: "joint_ip_ownership" is "Joint IP ownership". */
+export function clauseName(clause: string): string {
+  const words = clause.split("_").map((word) => (word === "ip" ? "IP" : word));
+  const name = words.join(" ");
+  return name.charAt(0).toUpperCase() + name.slice(1);
+}
+
+/** Saves a file the browser holds, as a download. */
+function download(blob: Blob, fileName: string) {
+  const address = URL.createObjectURL(blob);
+  const link = document.createElement("a");
+  link.href = address;
+  link.download = fileName;
+  link.click();
+  URL.revokeObjectURL(address);
+}
+
 /** The list page: files sent, and the client's contracts with filters. */
 export default function Contracts({
+  filters,
+  onFilters,
   sent,
   onSend,
   onSendAgain,
   onOpen,
   onRefused,
 }: {
+  filters: Filters;
+  onFilters: (filters: Filters) => void;
   sent: Sent[];
   onSend: (files: File[]) => void;
   onSendAgain: (item: Sent) => void;
   onOpen: (id: string) => void;
   onRefused: () => void;
 }) {
-  const [draft, setDraft] = useState(NO_FILTERS);
-  const [filters, setFilters] = useState(NO_FILTERS);
+  const [draft, setDraft] = useState(filters);
   const [pages, setPages] = useState(1);
-  const [rows, setRows] = useState<UploadSummary[]>([]);
+  const [rows, setRows] = useState<UploadSummary[] | null>(null);
   const [nextAfter, setNextAfter] = useState<string | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
   // Raised to read the list again at once, after a change made from this page.
   const [changes, setChanges] = useState(0);
   const [clauses, setClauses] = useState<ClauseCount[]>([]);
+  const [exporting, setExporting] = useState(false);
 
   // Each file sent changes the list, so it is read again when one is done.
   const sentDone = sent.filter((item) => item.outcome.kind !== "waiting" && item.outcome.kind !== "sending").length;
 
   useEffect(() => {
-    countClauses().then(setClauses, () => setClauses([]));
-  }, []);
+    readTotals().then(
+      (totals) => setClauses(totals.clauses),
+      () => setClauses([]),
+    );
+  }, [changes]);
 
   useEffect(() => {
     let stopped = false;
     let timer: number | undefined;
     async function read() {
       try {
-        const given = Object.fromEntries(Object.entries(filters).filter(([, value]) => value !== ""));
         let found: UploadSummary[] = [];
         let after: string | null = null;
         // Every page shown is read again, so a row further down follows its job too.
         for (let page = 0; page < pages; page++) {
-          const read = await listDocuments(given, after);
+          const read = await listDocuments(given(filters), after);
           found = found.concat(read.documents);
           after = read.next_after;
           if (after === null) {
@@ -106,15 +136,77 @@ export default function Contracts({
 
   function apply(chosen: Filters) {
     setDraft(chosen);
-    setFilters(chosen);
+    onFilters(chosen);
     setPages(1);
   }
 
+  async function exportList() {
+    setExporting(true);
+    try {
+      download(await exportCsv(given(filters)), "contracts.csv");
+    } catch (error) {
+      setProblem(error instanceof ApiError ? error.message : "The service could not be reached.");
+    }
+    setExporting(false);
+  }
+
+  function field(name: string, label: string, input: ReactNode) {
+    return (
+      <label className="filter" htmlFor={`filter-${name}`}>
+        <span>{label}</span>
+        {input}
+      </label>
+    );
+  }
+
+  function text(name: string) {
+    return (
+      <input
+        id={`filter-${name}`}
+        value={draft[name]}
+        onChange={(event) => setDraft({ ...draft, [name]: event.target.value })}
+      />
+    );
+  }
+
+  function choice(name: string, options: [string, string][]) {
+    return (
+      <select
+        id={`filter-${name}`}
+        value={draft[name]}
+        onChange={(event) => setDraft({ ...draft, [name]: event.target.value })}
+      >
+        {options.map(([value, label]) => (
+          <option key={value} value={value}>
+            {label}
+          </option>
+        ))}
+      </select>
+    );
+  }
+
+  function day(name: string) {
+    return (
+      <input
+        id={`filter-${name}`}
+        type="date"
+        value={draft[name]}
+        onChange={(event) => setDraft({ ...draft, [name]: event.target.value })}
+      />
+    );
+  }
+
+  const filtered = Object.keys(given(filters)).length > 0;
+  const clauseOptions: [string, string][] = [["", "Any"]];
+  for (const count of clauses) {
+    clauseOptions.push([count.clause, `${clauseName(count.clause)} (${count.contracts})`]);
+  }
+
   return (
-    <div className="contracts">
-      <section className="panel wide">
-        <label>
-          Contracts as PDFs, one or several
+    <main className="contracts-page">
+      <aside className="intake" aria-labelledby="intake-heading">
+        <h2 id="intake-heading">Add contracts</h2>
+        <label className="dropzone">
           <input
             type="file"
             accept="application/pdf"
@@ -128,26 +220,46 @@ export default function Contracts({
               }
             }}
           />
+          <span className="dropzone-title">Choose PDFs</span>
+          <span className="hint">One or several, up to 25 MB and 300 pages each. They are sent one at a time.</span>
         </label>
         {sent.length > 0 && (
-          <ul className="sent">
+          <ol className="sent" aria-label="Files sent from this page">
             {sent.map((item) => {
               const documentId = "documentId" in item.outcome ? item.outcome.documentId : null;
-              const failed = item.outcome.kind === "refused" || item.outcome.kind === "unsent";
               return (
-                <li key={item.key}>
-                  <span className="file">{item.file.name}</span>
-                  <span className={failed ? "problem" : undefined}>{describe(item.outcome)}</span>
-                  {documentId !== null && <button onClick={() => onOpen(documentId)}>Open</button>}
-                  {item.outcome.kind === "unsent" && <button onClick={() => onSendAgain(item)}>Send again</button>}
+                <li key={item.key} className={`sent-${item.outcome.kind}`}>
+                  <span className="sent-file">{item.file.name}</span>
+                  <span className="sent-outcome">{describe(item.outcome)}</span>
+                  <span className="sent-actions">
+                    {documentId !== null && (
+                      <button className="text-button" onClick={() => onOpen(documentId)}>
+                        Open
+                      </button>
+                    )}
+                    {item.outcome.kind === "unsent" && (
+                      <button className="text-button" onClick={() => onSendAgain(item)}>
+                        Send again
+                      </button>
+                    )}
+                  </span>
                 </li>
               );
             })}
-          </ul>
+          </ol>
         )}
-      </section>
+      </aside>
 
-      <section className="panel wide">
+      <section className="register" aria-labelledby="register-heading">
+        <div className="register-head">
+          <h1 id="register-heading">Contracts</h1>
+          <div className="register-actions">
+            <button onClick={() => apply({ ...NO_FILTERS, status: "needs_review" })}>Review queue</button>
+            <button onClick={exportList} disabled={exporting}>
+              {exporting ? "Preparing CSV…" : filtered ? "Download these as CSV" : "Download all as CSV"}
+            </button>
+          </div>
+        </div>
         <form
           className="filters"
           onSubmit={(event) => {
@@ -155,76 +267,89 @@ export default function Contracts({
             apply(draft);
           }}
         >
-          <label>
-            Party
-            <input value={draft.party} onChange={(event) => setDraft({ ...draft, party: event.target.value })} />
-          </label>
-          <label>
-            Governing law
-            <input
-              value={draft.governing_law}
-              onChange={(event) => setDraft({ ...draft, governing_law: event.target.value })}
-            />
-          </label>
-          <label>
-            Clause present
-            <select value={draft.clause} onChange={(event) => setDraft({ ...draft, clause: event.target.value })}>
-              <option value="">any</option>
-              {clauses.map((count) => (
-                <option key={count.clause} value={count.clause}>
-                  {count.clause.replaceAll("_", " ")} ({count.contracts})
-                </option>
-              ))}
-            </select>
-          </label>
-          <label>
-            Initial term ends before
-            <input
-              type="date"
-              value={draft.expiring_before}
-              onChange={(event) => setDraft({ ...draft, expiring_before: event.target.value })}
-            />
-          </label>
-          <label>
-            Record
-            <select value={draft.status} onChange={(event) => setDraft({ ...draft, status: event.target.value })}>
-              <option value="">any</option>
-              <option value="needs_review">needs review</option>
-              <option value="reviewed">reviewed</option>
-              <option value="valid">valid</option>
-            </select>
-          </label>
-          <label>
-            Job
-            <select value={draft.state} onChange={(event) => setDraft({ ...draft, state: event.target.value })}>
-              <option value="">any</option>
-              <option value="queued">waiting</option>
-              <option value="running">being answered</option>
-              <option value="succeeded">answered</option>
-              <option value="failed">failed</option>
-            </select>
-          </label>
-          <div className="actions">
-            <button type="submit">Filter</button>
-            <button type="button" onClick={() => apply({ ...NO_FILTERS, status: "needs_review" })}>
-              Needs review
+          {field("party", "Party", text("party"))}
+          {field("governing_law", "Governing law", text("governing_law"))}
+          {field("clause", "Clause present", choice("clause", clauseOptions))}
+          {field(
+            "status",
+            "Record",
+            choice("status", [
+              ["", "Any"],
+              ["needs_review", "Needs review"],
+              ["reviewed", "Reviewed"],
+              ["valid", "Answered, nothing flagged"],
+            ]),
+          )}
+          {field("expiring_from", "Initial term ends on or after", day("expiring_from"))}
+          {field("expiring_before", "Initial term ends before", day("expiring_before"))}
+          {field(
+            "expiration",
+            "Initial term",
+            choice("expiration", [
+              ["", "Any"],
+              ["perpetual", "Perpetual"],
+              ["none", "No end stated"],
+            ]),
+          )}
+          {field(
+            "state",
+            "Processing",
+            choice("state", [
+              ["", "Any"],
+              ["queued", "Waiting"],
+              ["running", "Being read"],
+              ["succeeded", "Answered"],
+              ["failed", "Failed"],
+            ]),
+          )}
+          <div className="filter-actions">
+            <button type="submit" className="primary">
+              Filter
             </button>
-            <button type="button" onClick={() => apply(NO_FILTERS)}>
-              Clear
-            </button>
+            {filtered && (
+              <button type="button" className="quiet" onClick={() => apply(NO_FILTERS)}>
+                Clear filters
+              </button>
+            )}
           </div>
         </form>
-        <p className="note">Filters match the model's answers; corrections show in the record.</p>
-        {problem !== null && <p className="problem">{problem}</p>}
-        <ul className="rows">
-          {rows.map((row) => (
-            <Row key={row.id} row={row} onOpen={onOpen} onChanged={() => setChanges(changes + 1)} />
-          ))}
-        </ul>
-        {rows.length === 0 && problem === null && <p className="note">No contracts match.</p>}
-        {nextAfter !== null && <button onClick={() => setPages(pages + 1)}>Show more</button>}
+        <p className="hint">Filters, totals and the CSV read each contract's current values, corrections included.</p>
+        {problem !== null && (
+          <p className="problem" role="alert">
+            {problem}
+          </p>
+        )}
+        {rows !== null && rows.length > 0 && (
+          <table className="contract-table">
+            <thead>
+              <tr>
+                <th scope="col">Contract</th>
+                <th scope="col">Uploaded</th>
+                <th scope="col">State</th>
+                <th scope="col">
+                  <span className="visually-hidden">Actions</span>
+                </th>
+              </tr>
+            </thead>
+            <tbody>
+              {rows.map((row) => (
+                <Row key={row.id} row={row} onOpen={onOpen} onChanged={() => setChanges(changes + 1)} />
+              ))}
+            </tbody>
+          </table>
+        )}
+        {rows !== null && rows.length === 0 && problem === null && (
+          <p className="empty">
+            {filtered ? "No contract matches these filters." : "No contracts yet. Choose PDFs to send the first ones."}
+          </p>
+        )}
+        {nextAfter !== null && (
+          <button className="more" onClick={() => setPages(pages + 1)}>
+            Show more
+          </button>
+        )}
       </section>
-    </div>
+    </main>
   );
 }
 
@@ -244,40 +369,72 @@ function Row({ row, onOpen, onChanged }: { row: UploadSummary; onOpen: (id: stri
     setConfirming(false);
   }
 
+  const uploaded = new Date(row.uploaded_at);
   return (
-    <li>
-      <button className="link" onClick={() => onOpen(row.id)}>
-        {row.file_name}
-      </button>
-      <span className="when">{new Date(row.uploaded_at).toLocaleString()}</span>
-      <span className={row.state === "failed" ? "problem" : undefined}>{stateOf(row)}</span>
-      <span className="actions">
-        {row.state === "failed" && <button onClick={() => act(() => retryDocument(row.id))}>Send again</button>}
+    <tr>
+      <td className="cell-contract">
+        <a
+          className="file-name"
+          href={`/?document=${encodeURIComponent(row.id)}`}
+          onClick={(event) => {
+            event.preventDefault();
+            onOpen(row.id);
+          }}
+        >
+          {row.file_name}
+        </a>
+        {row.state === "failed" && <span className="failure">{row.failure_reason}</span>}
+        {problem !== null && <span className="problem">{problem}</span>}
+      </td>
+      <td className="cell-when">
+        <time dateTime={row.uploaded_at} title={uploaded.toLocaleString()}>
+          {uploaded.toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" })}
+        </time>
+      </td>
+      <td className="cell-state">
+        <StateTag state={row.state} status={row.status} />
+      </td>
+      <td className="cell-actions">
+        {row.state === "failed" && (
+          <button className="text-button" onClick={() => act(() => retryDocument(row.id))}>
+            Send again
+          </button>
+        )}
         {confirming ? (
           <>
-            <button className="danger" onClick={() => act(() => deleteDocument(row.id))}>
+            <button className="text-button danger" onClick={() => act(() => deleteDocument(row.id))}>
               Delete for good
             </button>
-            <button onClick={() => setConfirming(false)}>Keep</button>
+            <button className="text-button" onClick={() => setConfirming(false)}>
+              Keep
+            </button>
           </>
         ) : (
-          <button onClick={() => setConfirming(true)}>Delete</button>
+          <button className="text-button" onClick={() => setConfirming(true)}>
+            Delete
+          </button>
         )}
-      </span>
-      {problem !== null && <span className="problem">{problem}</span>}
-    </li>
+      </td>
+    </tr>
   );
 }
 
-function stateOf(row: UploadSummary): string {
-  if (row.state === "queued") {
-    return "waiting for a worker";
+/** Where a contract is: waiting, being read, failed, or its record's status. */
+export function StateTag({ state, status }: { state: UploadSummary["state"]; status: string | null }) {
+  if (state === "queued") {
+    return <span className="tag tag-waiting">Waiting</span>;
   }
-  if (row.state === "running") {
-    return "being read and answered";
+  if (state === "running") {
+    return <span className="tag tag-running">Being read</span>;
   }
-  if (row.state === "failed") {
-    return `failed: ${row.failure_reason}`;
+  if (state === "failed") {
+    return <span className="tag tag-failed">Failed</span>;
   }
-  return row.status?.replaceAll("_", " ") ?? "";
+  if (status === "needs_review") {
+    return <span className="tag tag-review">Needs review</span>;
+  }
+  if (status === "reviewed") {
+    return <span className="tag tag-reviewed">Reviewed</span>;
+  }
+  return <span className="tag tag-answered">Answered</span>;
 }
