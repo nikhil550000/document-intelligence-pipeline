@@ -29,9 +29,11 @@ WITH_NEWEST_JOB = (
     " LEFT JOIN extractions ON extractions.run_id = newest_job.run_id"
     "  AND extractions.document_id = documents.id"
 )
-# The record's status as a client sees it: reviewed once its review is done.
+# The record's status as a client sees it: reviewed once its review is done, and
+# valid when a repair made it pass, as nothing in it is in doubt.
 SHOWN_STATUS = (
     "CASE WHEN extractions.reviewed_at IS NOT NULL THEN 'reviewed'"
+    " WHEN extractions.status = 'repaired' THEN 'valid'"
     " ELSE extractions.status END"
 )
 
@@ -63,6 +65,31 @@ class Flag:
 
 
 @dataclass(frozen=True)
+class Source:
+    """Where a record came from: the file, and what read and answered it."""
+
+    pdf_sha256: str
+    run_id: UUID
+    parser: str
+    # None when the parsed text is no longer stored.
+    parser_version: str | None
+    model: str
+    prompt_version: str
+    code_sha256: str | None
+    git_commit: str
+
+
+@dataclass(frozen=True)
+class CorrectionMade:
+    """One correction of a field, oldest first: the model's value and the reviewer's."""
+
+    field: str
+    model_value: Any
+    corrected_value: Any
+    made_at: datetime
+
+
+@dataclass(frozen=True)
 class Upload:
     """A client's document as the client sees it: its job, then its record."""
 
@@ -78,6 +105,8 @@ class Upload:
     corrected: list[str]
     # The model's own value of each corrected field, by field name.
     model_answers: dict[str, Any]
+    source: Source | None
+    corrections: list[CorrectionMade]
 
 
 @dataclass(frozen=True)
@@ -273,6 +302,8 @@ def read_upload(
     flagged = []
     corrected = []
     model_answers = {}
+    source = None
+    history = []
     if record is not None:
         flagged = read_flags(connection, extraction_id, parts)
         for field_name, value in read_corrections(connection, extraction_id):
@@ -280,6 +311,8 @@ def read_upload(
             model_answers[field_name] = record[field_name][key]
             record[field_name][key] = value
             corrected.append(field_name)
+        source = read_source(connection, extraction_id)
+        history = read_history(connection, extraction_id)
     return Upload(
         id=document_id,
         file_name=file_name,
@@ -291,6 +324,8 @@ def read_upload(
         flagged=flagged,
         corrected=corrected,
         model_answers=model_answers,
+        source=source,
+        corrections=history,
     )
 
 
@@ -326,6 +361,58 @@ def read_corrections(
     return [(row[0], row[1]) for row in rows]
 
 
+def read_history(
+    connection: psycopg.Connection[TupleRow], extraction_id: int
+) -> list[CorrectionMade]:
+    """Returns every correction of a record, oldest first."""
+    rows = connection.execute(
+        "SELECT field_name, model_value, corrected_value, created_at FROM corrections"
+        " WHERE extraction_id = %s ORDER BY id",
+        (extraction_id,),
+    ).fetchall()
+    history = []
+    for row in rows:
+        history.append(
+            CorrectionMade(
+                field=row[0], model_value=row[1], corrected_value=row[2], made_at=row[3]
+            )
+        )
+    return history
+
+
+def read_source(connection: psycopg.Connection[TupleRow], extraction_id: int) -> Source:
+    """Returns the file, run, parser, model and prompt a record was answered with."""
+    # An upload's job names the parser chosen for it; a run's own contracts are
+    # read by the parser of the run's configuration.
+    row = connection.execute(
+        "SELECT documents.sha256, runs.id, used.parser,"
+        " (SELECT parser_version FROM parsed_texts"
+        "  WHERE parsed_texts.document_id = documents.id"
+        "  AND parsed_texts.parser = used.parser ORDER BY created_at DESC LIMIT 1),"
+        " runs.config -> 'model' ->> 'name', runs.config ->> 'prompt_version',"
+        " runs.code_sha256, runs.git_commit"
+        " FROM extractions JOIN runs ON runs.id = extractions.run_id"
+        " JOIN documents ON documents.id = extractions.document_id"
+        " JOIN jobs ON jobs.run_id = runs.id AND jobs.document_id = documents.id,"
+        " LATERAL (SELECT coalesce(jobs.parser, runs.config ->> 'parser') AS parser)"
+        "  AS used"
+        " WHERE extractions.id = %s",
+        (extraction_id,),
+    ).fetchone()
+    # A record is answered by a job of its run.
+    assert row is not None
+    return Source(
+        pdf_sha256=row[0],
+        run_id=row[1],
+        parser=row[2],
+        parser_version=row[3],
+        model=row[4],
+        prompt_version=row[5],
+        code_sha256=row[6],
+        git_commit=row[7],
+    )
+
+
 def read_flags(
     connection: psycopg.Connection[TupleRow], extraction_id: int, parts: int
 ) -> list[Flag]:
@@ -353,78 +440,126 @@ def read_flags(
     return [Flag(field=row[0], rule=row[1], message=row[2]) for row in rows]
 
 
+@dataclass(frozen=True)
+class Filters:
+    """What a client's documents are filtered by; None keeps every document.
+
+    Each reads the current values: the newest correction, else the model's answer.
+    """
+
+    # Kept when the governing law contains this, in any case.
+    governing_law: str | None = None
+    # Kept when this clause is present.
+    clause: str | None = None
+    # Kept when the initial term ends on a date in [from, before).
+    expiring_from: date | None = None
+    expiring_before: date | None = None
+    # "perpetual" or "none": kept when the initial term has no end date for that reason.
+    expiration: str | None = None
+    # Kept when a party's name contains this, in any case.
+    party: str | None = None
+    # The record's status as the client sees it.
+    status: str | None = None
+    # The state of the document's newest job.
+    state: str | None = None
+
+
+def current_value_is(condition: str) -> str:
+    """A condition on one current value of the row's record, for a WHERE clause."""
+    return (
+        "EXISTS (SELECT 1 FROM current_values"
+        f" WHERE current_values.extraction_id = extractions.id AND {condition})"
+    )
+
+
+def filter_conditions(filters: Filters) -> tuple[list[str], list[Any]]:
+    """The SQL conditions and their parameters for the filters given."""
+    conditions = []
+    parameters: list[Any] = []
+    if filters.governing_law is not None:
+        conditions.append(
+            current_value_is(
+                "field_name = 'governing_law'"
+                " AND strpos(lower(text_value), lower(%s)) > 0"
+            )
+        )
+        parameters.append(filters.governing_law)
+    if filters.clause is not None:
+        conditions.append(current_value_is("field_name = %s AND value = 'true'"))
+        parameters.append(filters.clause)
+    if filters.expiring_from is not None:
+        conditions.append(
+            current_value_is("field_name = 'expiration_date' AND date_value >= %s")
+        )
+        parameters.append(filters.expiring_from)
+    if filters.expiring_before is not None:
+        conditions.append(
+            current_value_is("field_name = 'expiration_date' AND date_value < %s")
+        )
+        parameters.append(filters.expiring_before)
+    if filters.expiration == "perpetual":
+        conditions.append(
+            current_value_is(
+                "field_name = 'expiration_date' AND text_value = 'perpetual'"
+            )
+        )
+    if filters.expiration == "none":
+        conditions.append(
+            current_value_is("field_name = 'expiration_date' AND value = 'null'")
+        )
+    if filters.party is not None:
+        # A list of names; anything else, such as a value never given, has none.
+        conditions.append(
+            current_value_is(
+                "field_name = 'parties' AND EXISTS (SELECT 1 FROM"
+                " jsonb_array_elements_text(CASE WHEN jsonb_typeof(value) = 'array'"
+                "  THEN value ELSE '[]' END) AS name"
+                " WHERE strpos(lower(name), lower(%s)) > 0)"
+            )
+        )
+        parameters.append(filters.party)
+    if filters.status is not None:
+        conditions.append(f"{SHOWN_STATUS} = %s")
+        parameters.append(filters.status)
+    if filters.state is not None:
+        conditions.append("newest_job.state = %s")
+        parameters.append(filters.state)
+    return conditions, parameters
+
+
 def list_uploads(
     connection: psycopg.Connection[TupleRow],
     client_id: UUID,
-    limit: int,
+    filters: Filters,
+    limit: int | None,
     after: UUID | None = None,
-    governing_law: str | None = None,
-    clause: str | None = None,
-    expiring_before: date | None = None,
-    party: str | None = None,
-    status: str | None = None,
-    state: str | None = None,
 ) -> list[UploadSummary]:
-    """Returns a page of the client's documents, newest first, matching every filter.
+    """Returns the client's documents, newest first, matching every filter.
 
     Args:
         connection: The database.
         client_id: Whose documents.
-        limit: The most documents to return.
+        filters: What to keep.
+        limit: The most documents to return; None for all.
         after: The last document of the page before, to start after it.
-        governing_law: Kept when the governing law contains this, in any case.
-        clause: Kept when the record finds this clause present.
-        expiring_before: Kept when the contract expires before this date.
-        party: Kept when a party's name contains this, in any case.
-        status: Kept when the record's status, as the client sees it, is this.
-        state: Kept when the document's newest job is in this state.
     """
-    conditions = ["documents.client_id = %s"]
-    parameters: list[Any] = [client_id]
+    conditions, parameters = filter_conditions(filters)
+    conditions.insert(0, "documents.client_id = %s")
+    parameters.insert(0, client_id)
     if after is not None:
         # Ids are made in time order, so this is where the page before ended.
         conditions.append("documents.id < %s")
         parameters.append(after)
-    if governing_law is not None:
-        conditions.append(
-            "EXISTS (SELECT 1 FROM field_values WHERE extraction_id = extractions.id"
-            " AND field_name = 'governing_law'"
-            " AND strpos(lower(text_value), lower(%s)) > 0)"
-        )
-        parameters.append(governing_law)
-    if clause is not None:
-        conditions.append(
-            "EXISTS (SELECT 1 FROM field_values WHERE extraction_id = extractions.id"
-            " AND field_name = %s AND present)"
-        )
-        parameters.append(clause)
-    if expiring_before is not None:
-        conditions.append(
-            "EXISTS (SELECT 1 FROM field_values WHERE extraction_id = extractions.id"
-            " AND field_name = 'expiration_date' AND date_value < %s)"
-        )
-        parameters.append(expiring_before)
-    if party is not None:
-        conditions.append(
-            "EXISTS (SELECT 1 FROM field_values, unnest(party_names) AS name"
-            " WHERE extraction_id = extractions.id AND field_name = 'parties'"
-            " AND strpos(lower(name), lower(%s)) > 0)"
-        )
-        parameters.append(party)
-    if status is not None:
-        conditions.append(f"{SHOWN_STATUS} = %s")
-        parameters.append(status)
-    if state is not None:
-        conditions.append("newest_job.state = %s")
-        parameters.append(state)
-    parameters.append(limit)
-    rows = connection.execute(
+    query = (
         "SELECT documents.id, documents.file_name, documents.created_at,"
         f" newest_job.state, {SHOWN_STATUS}, newest_job.failure_reason"
         f" FROM documents{WITH_NEWEST_JOB}"
-        f" WHERE {' AND '.join(conditions)} ORDER BY documents.id DESC LIMIT %s",
-        parameters,
-    ).fetchall()
+        f" WHERE {' AND '.join(conditions)} ORDER BY documents.id DESC"
+    )
+    if limit is not None:
+        query += " LIMIT %s"
+        parameters.append(limit)
+    rows = connection.execute(query, parameters).fetchall()
     summaries = []
     for row in rows:
         summaries.append(
@@ -440,32 +575,93 @@ def list_uploads(
     return summaries
 
 
-def count_clauses(
-    connection: psycopg.Connection[TupleRow], client_id: UUID
-) -> tuple[int, list[ClauseCount]]:
-    """Counts the client's answered contracts, and those that contain each clause.
-
-    Returns:
-        How many contracts have a record, and for every clause type, in the
-        record's order, how many of them contain it.
-    """
-    answered = connection.execute(
-        f"SELECT count(*) FROM documents{WITH_NEWEST_JOB}"
-        " WHERE documents.client_id = %s AND extractions.record IS NOT NULL",
-        (client_id,),
-    ).fetchone()
-    # count(*) gives one row.
-    assert answered is not None
+def read_current_values(
+    connection: psycopg.Connection[TupleRow], client_id: UUID, document_ids: list[UUID]
+) -> dict[UUID, dict[str, tuple[Any, bool]]]:
+    """Each answered document's current values, as (value, corrected) by field name."""
     rows = connection.execute(
-        "SELECT field_values.field_name, count(*)"
-        f" FROM documents{WITH_NEWEST_JOB}"
-        " JOIN field_values ON field_values.extraction_id = extractions.id"
-        " WHERE documents.client_id = %s AND field_values.present"
-        " GROUP BY field_values.field_name",
+        "SELECT document_id, field_name, value, corrected FROM current_values"
+        " WHERE client_id = %s AND document_id = ANY(%s)",
+        (client_id, document_ids),
+    ).fetchall()
+    values: dict[UUID, dict[str, tuple[Any, bool]]] = {}
+    for document_id, field_name, value, corrected in rows:
+        values.setdefault(document_id, {})[field_name] = (value, corrected)
+    return values
+
+
+@dataclass(frozen=True)
+class Totals:
+    """A client's portfolio in numbers, each read from the current values."""
+
+    # Documents with a record, the denominator of every clause count.
+    contracts: int
+    clauses: list[ClauseCount]
+    documents: int
+    # Documents by their newest job's state: queued, running, succeeded, failed.
+    states: dict[str, int]
+    # Records by status as the client sees it: valid, needs_review, reviewed.
+    statuses: dict[str, int]
+    # Initial terms ending in each year, by year, oldest first.
+    expirations_by_year: dict[int, int]
+    perpetual: int
+    # Records with no end of the initial term stated.
+    no_expiration: int
+
+
+def read_totals(connection: psycopg.Connection[TupleRow], client_id: UUID) -> Totals:
+    """Counts a client's documents by state, status, clause and end of the initial term.
+
+    A document waiting or failed has no record, so it is in no clause's count,
+    never counted as a contract without the clause.
+    """
+    states = connection.execute(
+        f"SELECT newest_job.state, count(*) FROM documents{WITH_NEWEST_JOB}"
+        " WHERE documents.client_id = %s GROUP BY newest_job.state",
         (client_id,),
     ).fetchall()
-    found: dict[str, int] = dict(rows)
-    counts = []
+    statuses = connection.execute(
+        f"SELECT {SHOWN_STATUS}, count(*) FROM documents{WITH_NEWEST_JOB}"
+        " WHERE documents.client_id = %s AND extractions.record IS NOT NULL"
+        " GROUP BY 1",
+        (client_id,),
+    ).fetchall()
+    present = connection.execute(
+        "SELECT field_name, count(*) FROM current_values"
+        " WHERE client_id = %s AND value = 'true' GROUP BY field_name",
+        (client_id,),
+    ).fetchall()
+    ends = connection.execute(
+        "SELECT extract(year FROM date_value)::integer, text_value, count(*)"
+        " FROM current_values WHERE client_id = %s AND field_name = 'expiration_date'"
+        " GROUP BY 1, 2",
+        (client_id,),
+    ).fetchall()
+    by_state = dict.fromkeys(["queued", "running", "succeeded", "failed"], 0)
+    by_state.update(dict(states))
+    by_status = dict.fromkeys(["valid", "needs_review", "reviewed"], 0)
+    by_status.update(dict(statuses))
+    found: dict[str, int] = dict(present)
+    clauses = []
     for clause in CLAUSE_FIELD_NAMES:
-        counts.append(ClauseCount(clause=clause, contracts=found.get(clause, 0)))
-    return answered[0], counts
+        clauses.append(ClauseCount(clause=clause, contracts=found.get(clause, 0)))
+    by_year: dict[int, int] = {}
+    perpetual = 0
+    no_expiration = 0
+    for year, text_value, count in sorted(ends, key=lambda row: row[0] or 0):
+        if year is not None:
+            by_year[year] = count
+        elif text_value == "perpetual":
+            perpetual = count
+        else:
+            no_expiration += count
+    return Totals(
+        contracts=sum(by_status.values()),
+        clauses=clauses,
+        documents=sum(by_state.values()),
+        states=by_state,
+        statuses=by_status,
+        expirations_by_year=by_year,
+        perpetual=perpetual,
+        no_expiration=no_expiration,
+    )

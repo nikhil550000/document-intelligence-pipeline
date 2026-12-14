@@ -1,5 +1,8 @@
 """Tests for the API against the local Postgres, object store and Redis."""
 
+import csv
+import hashlib
+import io
 import json
 import logging
 import uuid
@@ -1018,6 +1021,156 @@ def test_a_retry_goes_to_the_open_run_and_only_after_a_failure(
         (failed_id,),
     ).fetchall()
     assert jobs == [(first_run, "failed"), (second_run, "queued")]
+
+
+def test_totals_list_and_export_follow_corrections_and_deletions(
+    api: TestClient,
+    connection: psycopg.Connection,
+    database_url: str,
+    s3_client: "S3Client",
+    bucket: str,
+    empty_record: dict[str, Any],
+    pdf_of_pages: Callable[[list[str]], bytes],
+) -> None:
+    """The three read the current values; the model's answer, which is scored, stays."""
+    open_service_run(connection)
+    firm_a = headers_of(connection, "firm-a")
+    firm_b = headers_of(connection, "firm-b")
+    # Uploaded as contract.pdf.
+    failed_upload(api, connection, firm_a, pdf_of_pages(["Wrenfield"]))
+    answers = {
+        "Zephyrcorp": ("State of New York", "2026-06-30", "non_compete"),
+        "Quillworks": ("=HYPERLINK(1)", "perpetual", None),
+        "Ambertide": ("New York", "2030-01-01", "exclusivity"),
+    }
+    records = {}
+    ids = {}
+    for word, (law, expires, clause) in answers.items():
+        record = json.loads(json.dumps(empty_record))
+        quote = [{"text": word}]
+        record["governing_law"] = {"evidence": quote, "value": law}
+        record["expiration_date"] = {"evidence": quote, "value": expires}
+        if clause is not None:
+            # Two quotes for one clause: the contract still counts once.
+            record[clause] = {"evidence": quote + quote, "present": True}
+        records[word] = record
+        uploaded = upload(api, firm_a, pdf_of_pages([word]), file_name=f"{word}.pdf")
+        ids[word] = uploaded.json()["id"]
+    work_until_jobs_end(
+        connection, database_url, s3_client, bucket, answers_by_word(records)
+    )
+    words = {document_id: word for word, document_id in ids.items()}
+
+    def totals(headers: Headers = firm_a) -> dict[str, Any]:
+        found: dict[str, Any] = api.get("/v1/analytics/clauses", headers=headers).json()
+        found["by_clause"] = {
+            count["clause"]: count["contracts"] for count in found["clauses"]
+        }
+        return found
+
+    def listed(headers: Headers = firm_a, **filters: str) -> list[str]:
+        page = api.get("/v1/documents", headers=headers, params=filters).json()
+        return [words[document["id"]] for document in page["documents"]]
+
+    def exported(
+        headers: Headers = firm_a, **filters: str
+    ) -> dict[str, dict[str, str]]:
+        answer = api.get("/v1/documents.csv", headers=headers, params=filters)
+        assert answer.headers["content-type"].startswith("text/csv")
+        assert answer.headers["cache-control"] == "private, no-store"
+        rows = list(csv.DictReader(io.StringIO(answer.text)))
+        return {row["file_name"].removesuffix(".pdf"): row for row in rows}
+
+    first = totals()
+    assert first["documents"] == 4
+    assert first["contracts"] == 3
+    assert first["states"] == {"queued": 0, "running": 0, "succeeded": 3, "failed": 1}
+    assert first["statuses"] == {"valid": 3, "needs_review": 0, "reviewed": 0}
+    assert first["by_clause"]["non_compete"] == 1
+    assert first["expirations"] == {
+        "years": [{"year": 2026, "contracts": 1}, {"year": 2030, "contracts": 1}],
+        "perpetual": 1,
+        "none": 0,
+    }
+    assert listed(expiring_from="2027-01-01") == ["Ambertide"]
+    assert listed(expiring_from="2026-01-01", expiring_before="2027-01-01") == [
+        "Zephyrcorp"
+    ]
+    assert listed(expiration="perpetual") == ["Quillworks"]
+    assert listed(expiration="none") == []
+    rows = exported()
+    assert sorted(rows) == ["Ambertide", "Quillworks", "Zephyrcorp", "contract"]
+    assert rows["Zephyrcorp"]["non_compete"] == "yes"
+    assert rows["Quillworks"]["non_compete"] == "no"
+    assert rows["contract"]["state"] == "failed"
+    assert rows["contract"]["non_compete"] == ""
+    # A spreadsheet would run this as a formula.
+    assert rows["Quillworks"]["governing_law"] == "'=HYPERLINK(1)"
+
+    correct(api, firm_a, ids["Quillworks"], "non_compete", True)
+    correct(api, firm_a, ids["Zephyrcorp"], "governing_law", "Delaware")
+    correct(api, firm_a, ids["Ambertide"], "expiration_date", None)
+
+    assert totals()["by_clause"]["non_compete"] == 2
+    assert listed(clause="non_compete") == ["Quillworks", "Zephyrcorp"]
+    assert listed(governing_law="new york") == ["Ambertide"]
+    assert listed(expiration="none") == ["Ambertide"]
+    assert totals()["expirations"]["none"] == 1
+    rows = exported(clause="non_compete")
+    assert sorted(rows) == ["Quillworks", "Zephyrcorp"]
+    assert rows["Quillworks"]["non_compete"] == "yes"
+    assert rows["Quillworks"]["corrected_fields"] == "non_compete"
+    # The scorer reads the model's answer, which a correction leaves as it was.
+    model_answer = connection.execute(
+        "SELECT present FROM field_values JOIN extractions"
+        " ON extractions.id = field_values.extraction_id"
+        " WHERE extractions.document_id = %s AND field_name = 'non_compete'",
+        (ids["Quillworks"],),
+    ).fetchone()
+    assert model_answer == (False,)
+
+    assert api.delete(f"/v1/documents/{ids['Zephyrcorp']}", headers=firm_a).status_code
+    assert totals()["by_clause"]["non_compete"] == 1
+    assert totals()["documents"] == 3
+    assert listed(clause="non_compete") == ["Quillworks"]
+    assert sorted(exported()) == ["Ambertide", "Quillworks", "contract"]
+
+    other = totals(firm_b)
+    assert other["documents"] == 0
+    assert sum(other["by_clause"].values()) == 0
+    assert listed(firm_b) == []
+    assert exported(firm_b) == {}
+
+
+def test_a_record_names_its_source_and_its_corrections(
+    api: TestClient,
+    connection: psycopg.Connection,
+    database_url: str,
+    s3_client: "S3Client",
+    bucket: str,
+    empty_record: dict[str, Any],
+    pdf_of_pages: Callable[[list[str]], bytes],
+) -> None:
+    """The file, run, parser, model and prompt, and each correction in order."""
+    open_service_run(connection)
+    firm_a = headers_of(connection, "firm-a")
+    pdf = pdf_of_pages(["Zephyrcorp"])
+    document_id = answered_upload(
+        api, connection, database_url, s3_client, bucket, firm_a, pdf, empty_record
+    )
+    correct(api, firm_a, document_id, "governing_law", "Delaware")
+    correct(api, firm_a, document_id, "governing_law", "New York")
+
+    document = api.get(f"/v1/documents/{document_id}", headers=firm_a).json()
+    source = document["source"]
+    assert source["pdf_sha256"] == hashlib.sha256(pdf).hexdigest()
+    assert source["parser"] == PARSER_NAME
+    assert source["parser_version"] is not None
+    assert source["model"] is not None
+    assert source["prompt_version"] == "1"
+    history = document["corrections"]
+    assert [entry["corrected_value"] for entry in history] == ["Delaware", "New York"]
+    assert [entry["model_value"] for entry in history] == [None, None]
 
 
 def test_a_folder_is_imported_once_however_often_it_is_sent(

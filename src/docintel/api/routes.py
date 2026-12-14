@@ -1,5 +1,7 @@
 """The endpoints a client calls with its key. Each reaches only its own documents."""
 
+import csv
+import io
 from dataclasses import dataclass
 from datetime import date
 from typing import Annotated, Any, Literal
@@ -27,14 +29,16 @@ from docintel.storage.deletion import JobRunningError, delete_upload
 from docintel.storage.uploads import (
     ClauseCount,
     DayLimitError,
+    Filters,
     NoServiceRunError,
     NotFailedError,
     Upload,
     UploadSummary,
     add_upload,
-    count_clauses,
     list_uploads,
+    read_current_values,
     read_pdf,
+    read_totals,
     read_upload,
     retry_upload,
 )
@@ -72,11 +76,73 @@ class DocumentPage:
 
 
 @dataclass(frozen=True)
+class YearCount:
+    """How many initial terms end in a year."""
+
+    year: int
+    contracts: int
+
+
+@dataclass(frozen=True)
+class Expirations:
+    """When the answered contracts' initial terms end."""
+
+    years: list[YearCount]
+    perpetual: int
+    # No end of the initial term stated.
+    none: int
+
+
+@dataclass(frozen=True)
 class ClauseAnalytics:
-    """How many of a client's answered contracts contain each clause type."""
+    """A client's portfolio: its answered contracts by clause, and every document."""
 
     contracts: int
     clauses: list[ClauseCount]
+    documents: int
+    states: dict[str, int]
+    statuses: dict[str, int]
+    expirations: Expirations
+
+
+def filters_of(
+    governing_law: str | None = None,
+    clause: str | None = None,
+    expiring_before: date | None = None,
+    expiring_from: date | None = None,
+    expiration: Literal["perpetual", "none"] | None = None,
+    party: str | None = None,
+    record_status: Annotated[
+        Literal["valid", "needs_review", "reviewed"] | None, Query(alias="status")
+    ] = None,
+    state: Literal["queued", "running", "succeeded", "failed"] | None = None,
+) -> Filters:
+    """The list's filters, read from the query.
+
+    `governing_law` and `party` match a part of the value, in any case: "new
+    york" finds "State of New York". `clause` keeps the records that have it.
+    `expiring_from` and `expiring_before` bound the end of the initial term;
+    `expiration` keeps those with none, or a perpetual one. `status` is the
+    record's, `state` the job's: `failed` lists failures. Each reads the current
+    value: a reviewer's correction, else the model's answer.
+    """
+    if clause is not None and clause not in CLAUSE_FIELD_NAMES:
+        raise HTTPException(
+            status.HTTP_422_UNPROCESSABLE_CONTENT, f"No clause type is named {clause}."
+        )
+    return Filters(
+        governing_law=governing_law,
+        clause=clause,
+        expiring_from=expiring_from,
+        expiring_before=expiring_before,
+        expiration=expiration,
+        party=party,
+        status=record_status,
+        state=state,
+    )
+
+
+Filtered = Annotated[Filters, Depends(filters_of)]
 
 
 @router.post(
@@ -268,41 +334,14 @@ def delete_document(document_id: UUID, client_id: ClientId, reached: Reached) ->
 def list_documents(
     client_id: ClientId,
     reached: Reached,
+    filters: Filtered,
     limit: Annotated[int, Query(ge=1, le=100)] = 50,
     after: UUID | None = None,
-    governing_law: str | None = None,
-    clause: str | None = None,
-    expiring_before: date | None = None,
-    party: str | None = None,
-    record_status: Annotated[
-        Literal["valid", "needs_review", "reviewed"] | None, Query(alias="status")
-    ] = None,
-    state: Literal["queued", "running", "succeeded", "failed"] | None = None,
 ) -> DocumentPage:
-    """A page of the client's documents, newest first, that match every filter given.
-
-    `governing_law` and `party` match a part of the answer, in any case: "new
-    york" finds "State of New York". `clause` keeps the records that find it
-    present. `status` is the record's, `state` the job's: `failed` lists failures.
-    """
-    if clause is not None and clause not in CLAUSE_FIELD_NAMES:
-        raise HTTPException(
-            status.HTTP_422_UNPROCESSABLE_CONTENT, f"No clause type is named {clause}."
-        )
+    """A page of the client's documents, newest first, that match every filter given."""
     with reached.pool.connection() as connection:
         # One more than asked for, to tell whether there is a next page.
-        found = list_uploads(
-            connection,
-            client_id,
-            limit + 1,
-            after,
-            governing_law,
-            clause,
-            expiring_before,
-            party,
-            record_status,
-            state,
-        )
+        found = list_uploads(connection, client_id, filters, limit + 1, after)
     page = found[:limit]
     next_after = None
     if len(found) > limit:
@@ -310,9 +349,85 @@ def list_documents(
     return DocumentPage(documents=page, next_after=next_after)
 
 
+# A cell a spreadsheet would run as a formula. Contract text can start this way.
+FORMULA_STARTS = ("=", "+", "-", "@", "\t", "\r")
+
+
+def cell_of(value: Any) -> str:
+    """A current value as a spreadsheet cell: yes or no, names, or the value."""
+    if value is None:
+        text = ""
+    elif value is True:
+        text = "yes"
+    elif value is False:
+        text = "no"
+    elif isinstance(value, list):
+        text = "; ".join(value)
+    elif isinstance(value, dict):
+        text = f"{value['amount']} {value['unit']}"
+    else:
+        text = str(value)
+    if text.startswith(FORMULA_STARTS):
+        text = "'" + text
+    return text
+
+
+@router.get(
+    "/documents.csv",
+    response_class=Response,
+    responses={200: {"content": {"text/csv": {}}}},
+)
+def export_documents(
+    client_id: ClientId, reached: Reached, filters: Filtered
+) -> Response:
+    """Every document matching the filters, a row each, with its current values."""
+    field_names = list(ContractRecord.model_fields)
+    with reached.pool.connection() as connection:
+        rows = list_uploads(connection, client_id, filters, None)
+        values = read_current_values(connection, client_id, [row.id for row in rows])
+    text = io.StringIO()
+    writer = csv.writer(text)
+    header = ["id", "file_name", "uploaded_at", "state", "status"]
+    writer.writerow([*header, *field_names, "corrected_fields"])
+    for row in rows:
+        current = values.get(row.id, {})
+        cells = [str(row.id), cell_of(row.file_name), row.uploaded_at.isoformat()]
+        cells += [row.state, row.status or ""]
+        corrected = []
+        for field_name in field_names:
+            value, was_corrected = current.get(field_name, (None, False))
+            cells.append(cell_of(value))
+            if was_corrected:
+                corrected.append(field_name)
+        cells.append(" ".join(corrected))
+        writer.writerow(cells)
+    headers = {
+        "Content-Disposition": 'attachment; filename="contracts.csv"',
+        "Cache-Control": "private, no-store",
+    }
+    return Response(text.getvalue(), media_type="text/csv", headers=headers)
+
+
 @router.get("/analytics/clauses")
 def clause_analytics(client_id: ClientId, reached: Reached) -> ClauseAnalytics:
-    """For each clause type, how many of the client's answered contracts contain it."""
+    """The client's portfolio in numbers, each read from the current values.
+
+    For each clause type, how many answered contracts contain it; every document
+    by its job's state; records by status; and when initial terms end. A document
+    waiting or failed is in no clause's count, never counted as without it.
+    """
     with reached.pool.connection() as connection:
-        contracts, clauses = count_clauses(connection, client_id)
-    return ClauseAnalytics(contracts=contracts, clauses=clauses)
+        totals = read_totals(connection, client_id)
+    years = []
+    for year, contracts in totals.expirations_by_year.items():
+        years.append(YearCount(year=year, contracts=contracts))
+    return ClauseAnalytics(
+        contracts=totals.contracts,
+        clauses=totals.clauses,
+        documents=totals.documents,
+        states=totals.states,
+        statuses=totals.statuses,
+        expirations=Expirations(
+            years=years, perpetual=totals.perpetual, none=totals.no_expiration
+        ),
+    )
