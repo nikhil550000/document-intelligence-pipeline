@@ -2,13 +2,15 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { Document, Page, pdfjs } from "react-pdf";
 import "react-pdf/dist/Page/TextLayer.css";
 
-import { ApiError, correctField, getPdf, type Answer, type Quote, type Upload } from "./api";
+import { ApiError, correctField, deleteDocument, getPdf, type Answer, type Quote, type Upload } from "./api";
 import { findQuote, markedHtml, type Finding, type PageText } from "./evidence";
 
 // Served from this page's own address, not from a CDN, so no other site's script runs here.
 pdfjs.GlobalWorkerOptions.workerSrc = new URL("pdfjs-dist/build/pdf.worker.min.mjs", import.meta.url).toString();
 
 const PAGE_WIDTH = 720;
+// The width under which the page is one column: the record, then the PDF.
+const PHONE = "(max-width: 800px)";
 
 type Kind = "clause" | "text" | "names" | "date" | "expiration" | "duration";
 
@@ -80,7 +82,15 @@ async function readPages(pdf: pdfjs.PDFDocumentProxy, first: number): Promise<Pa
 }
 
 /** The PDF beside its record: a field's quotes open their page, and a field can be corrected. */
-export default function Review({ upload, onChange }: { upload: Upload; onChange: (upload: Upload) => void }) {
+export default function Review({
+  upload,
+  onChange,
+  onDeleted,
+}: {
+  upload: Upload;
+  onChange: (upload: Upload) => void;
+  onDeleted: () => void;
+}) {
   const [file, setFile] = useState<Blob | null>(null);
   const [fileProblem, setFileProblem] = useState<string | null>(null);
   const [pdf, setPdf] = useState<pdfjs.PDFDocumentProxy | null>(null);
@@ -90,6 +100,19 @@ export default function Review({ upload, onChange }: { upload: Upload; onChange:
   const [found, setFound] = useState<{ quote: Quote; finding: Finding } | null>(null);
   const [saveProblem, setSaveProblem] = useState<string | null>(null);
   const pdfPane = useRef<HTMLElement>(null);
+  const [pageWidth, setPageWidth] = useState(PAGE_WIDTH);
+  const [confirmingDelete, setConfirmingDelete] = useState(false);
+
+  useEffect(() => {
+    const pane = pdfPane.current;
+    if (pane === null) {
+      return;
+    }
+    // Drawn to its pane's width, up to its full size, so a page fits a phone.
+    const observer = new ResizeObserver(() => setPageWidth(Math.min(PAGE_WIDTH, pane.clientWidth - 16)));
+    observer.observe(pane);
+    return () => observer.disconnect();
+  }, []);
 
   useEffect(() => {
     let current = true;
@@ -133,6 +156,10 @@ export default function Review({ upload, onChange }: { upload: Upload; onChange:
     if (!pane || !mark) {
       return;
     }
+    if (window.matchMedia(PHONE).matches) {
+      mark.scrollIntoView({ block: "center" });
+      return;
+    }
     // Only the PDF's pane moves, so the record beside it stays where the reviewer is.
     pane.scrollTop += mark.getBoundingClientRect().top - pane.getBoundingClientRect().top - pane.clientHeight / 3;
   }
@@ -141,6 +168,20 @@ export default function Review({ upload, onChange }: { upload: Upload; onChange:
     setQuote(selected);
     if (selected.page !== null) {
       setPageNumber(selected.page);
+    }
+    // On a phone the page is under the record, so the reviewer is taken to it.
+    if (window.matchMedia(PHONE).matches) {
+      pdfPane.current?.scrollIntoView();
+    }
+  }
+
+  async function remove() {
+    try {
+      await deleteDocument(upload.id);
+      onDeleted();
+    } catch (error) {
+      setSaveProblem(error instanceof ApiError ? error.message : "The service could not be reached.");
+      setConfirmingDelete(false);
     }
   }
 
@@ -191,7 +232,7 @@ export default function Review({ upload, onChange }: { upload: Upload; onChange:
             )}
             <Page
               pageNumber={pageNumber}
-              width={PAGE_WIDTH}
+              width={pageWidth}
               renderAnnotationLayer={false}
               customTextRenderer={renderText}
               onRenderTextLayerSuccess={scrollToMark}
@@ -203,6 +244,19 @@ export default function Review({ upload, onChange }: { upload: Upload; onChange:
       <section className="record">
         <h1>{upload.file_name}</h1>
         <p>Status: {upload.status?.replaceAll("_", " ")}</p>
+        <p className="actions">
+          {confirmingDelete ? (
+            <>
+              <button className="danger" onClick={remove}>
+                Delete for good
+              </button>
+              <button onClick={() => setConfirmingDelete(false)}>Keep</button>
+            </>
+          ) : (
+            <button onClick={() => setConfirmingDelete(true)}>Delete this contract</button>
+          )}
+        </p>
+        {field === null && saveProblem !== null && <p className="problem">{saveProblem}</p>}
         {recordFlags.map((flag, index) => (
           <p key={index} className="problem">
             {flag.message}

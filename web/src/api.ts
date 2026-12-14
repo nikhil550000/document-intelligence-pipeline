@@ -25,6 +25,20 @@ export type Upload = {
   model_answers: Record<string, unknown>;
 };
 
+/** One line of the client's list of documents. */
+export type UploadSummary = {
+  id: string;
+  file_name: string;
+  uploaded_at: string;
+  state: Upload["state"];
+  status: string | null;
+  failure_reason: string | null;
+};
+
+export type DocumentPage = { documents: UploadSummary[]; next_after: string | null };
+
+export type ClauseCount = { clause: string; contracts: number };
+
 /** A refusal from the API, with its status and its reason in words. */
 export class ApiError extends Error {
   status: number;
@@ -82,11 +96,36 @@ function retryAfterOf(response: Response): number | null {
   return header === null ? null : Number(header);
 }
 
-export async function uploadPdf(file: File): Promise<Upload> {
+/** Sends a PDF. `queued` is false when the same file was uploaded before. */
+export async function uploadPdf(file: File): Promise<{ upload: Upload; queued: boolean }> {
   const form = new FormData();
   form.append("file", file);
   const response = await send("/v1/documents", { method: "POST", body: form });
+  return { upload: await response.json(), queued: response.status === 202 };
+}
+
+/** A page of the client's documents matching the filters, starting after `after`. */
+export async function listDocuments(filters: Record<string, string>, after: string | null): Promise<DocumentPage> {
+  const query = new URLSearchParams(filters);
+  if (after !== null) {
+    query.set("after", after);
+  }
+  const response = await send(`/v1/documents?${query}`);
   return response.json();
+}
+
+export async function countClauses(): Promise<ClauseCount[]> {
+  const response = await send("/v1/analytics/clauses");
+  return (await response.json()).clauses;
+}
+
+export async function retryDocument(id: string): Promise<Upload> {
+  const response = await send(`/v1/documents/${encodeURIComponent(id)}/retry`, { method: "POST" });
+  return response.json();
+}
+
+export async function deleteDocument(id: string): Promise<void> {
+  await send(`/v1/documents/${encodeURIComponent(id)}`, { method: "DELETE" });
 }
 
 export async function getDocument(id: string): Promise<Upload> {

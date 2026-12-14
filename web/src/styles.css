@@ -176,3 +176,95 @@ blockquote {
   gap: 0.5rem;
   align-items: center;
 }
+
+.wide {
+  max-width: 72rem;
+}
+
+.sent,
+.rows {
+  list-style: none;
+  padding: 0;
+  margin: 0;
+}
+
+.sent li,
+.rows li {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4rem 1rem;
+  align-items: center;
+  padding: 0.4rem 0;
+  border-top: 1px solid #eee;
+}
+
+.sent .file,
+.rows .link {
+  flex: 1 1 18rem;
+  overflow-wrap: anywhere;
+}
+
+.rows .when {
+  color: #555;
+  font-size: 0.9rem;
+}
+
+.actions {
+  display: flex;
+  gap: 0.5rem;
+}
+
+.link {
+  border: 0;
+  background: none;
+  padding: 0;
+  text-align: left;
+  color: #0b57a4;
+  text-decoration: underline;
+}
+
+.danger {
+  color: #fff;
+  background: #a1260d;
+  border: 1px solid #a1260d;
+}
+
+.filters {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(12rem, 1fr));
+  gap: 0.6rem;
+  align-items: end;
+}
+
+/* A phone: one column, the record before the PDF. */
+@media (max-width: 800px) {
+  header {
+    flex-wrap: wrap;
+  }
+
+  .panel {
+    margin: 0.5rem;
+  }
+
+  .review {
+    grid-template-columns: 1fr;
+    padding: 0.5rem;
+  }
+
+  .record {
+    order: -1;
+  }
+
+  .pdf {
+    position: static;
+    max-height: none;
+  }
+
+  .field {
+    flex-wrap: wrap;
+  }
+
+  .field .name {
+    flex: 1 1 100%;
+  }
+}
