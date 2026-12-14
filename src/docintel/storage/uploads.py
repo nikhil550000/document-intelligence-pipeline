@@ -16,7 +16,7 @@ from psycopg.rows import TupleRow
 from docintel.domain.fields import CLAUSE_FIELD_NAMES
 from docintel.domain.record import answer_key
 from docintel.storage.jobs import add_jobs
-from docintel.storage.objects import put_object
+from docintel.storage.objects import get_object, put_object
 
 if TYPE_CHECKING:
     from mypy_boto3_s3 import S3Client
@@ -72,6 +72,8 @@ class Upload:
     record: dict[str, Any] | None
     flagged: list[Flag]
     corrected: list[str]
+    # The model's own value of each corrected field, by field name.
+    model_answers: dict[str, Any]
 
 
 @dataclass(frozen=True)
@@ -222,10 +224,13 @@ def read_upload(
     extraction_id, status, record, parts = row[4], row[5], row[6], row[7]
     flagged = []
     corrected = []
+    model_answers = {}
     if record is not None:
         flagged = read_flags(connection, extraction_id, parts)
         for field_name, value in read_corrections(connection, extraction_id):
-            record[field_name][answer_key(field_name)] = value
+            key = answer_key(field_name)
+            model_answers[field_name] = record[field_name][key]
+            record[field_name][key] = value
             corrected.append(field_name)
     return Upload(
         id=document_id,
@@ -237,7 +242,27 @@ def read_upload(
         record=record,
         flagged=flagged,
         corrected=corrected,
+        model_answers=model_answers,
     )
+
+
+def read_pdf(
+    connection: psycopg.Connection[TupleRow],
+    s3_client: "S3Client",
+    bucket: str,
+    client_id: UUID,
+    document_id: UUID,
+) -> bytes | None:
+    """Returns the client's PDF, or None when the client has no such document."""
+    # The share lock waits for a deletion under way, so its file is never read
+    # half removed; it is held until the file is read.
+    row = connection.execute(
+        "SELECT sha256 FROM documents WHERE id = %s AND client_id = %s FOR SHARE",
+        (document_id, client_id),
+    ).fetchone()
+    if row is None:
+        return None
+    return get_object(s3_client, bucket, row[0])
 
 
 def read_corrections(

@@ -33,6 +33,7 @@ from docintel.storage.uploads import (
     add_upload,
     count_clauses,
     list_uploads,
+    read_pdf,
     read_upload,
 )
 
@@ -158,6 +159,28 @@ def get_document(document_id: UUID, client_id: ClientId, reached: Reached) -> Up
     if upload is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "No such document.")
     return upload
+
+
+@router.get(
+    "/documents/{document_id}/pdf",
+    response_class=Response,
+    responses={200: {"content": {"application/pdf": {}}}},
+)
+def get_pdf(document_id: UUID, client_id: ClientId, reached: Reached) -> Response:
+    """The PDF the client uploaded, as stored. Another client's is not found."""
+    with reached.pool.connection() as connection:
+        pdf = read_pdf(
+            connection, reached.s3_client, reached.bucket, client_id, document_id
+        )
+    if pdf is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "No such document.")
+    # A contract is confidential: no shared cache keeps it, and once deleted it
+    # is not served again from the browser's.
+    headers = {
+        "Cache-Control": "private, no-store",
+        "X-Content-Type-Options": "nosniff",
+    }
+    return Response(pdf, media_type="application/pdf", headers=headers)
 
 
 @router.patch("/documents/{document_id}/fields/{field_name}")

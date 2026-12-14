@@ -793,3 +793,78 @@ def test_a_deletion_keeps_what_another_document_of_the_same_file_uses(
     assert count_rows(connection, "cached_responses") == 1
     assert count_rows(connection, "extractions") == 0
     assert s3_client.list_objects_v2(Bucket=bucket)["KeyCount"] == stored_before
+
+
+def test_a_corrected_field_keeps_the_models_value_and_quotes(
+    api: TestClient,
+    connection: psycopg.Connection,
+    database_url: str,
+    s3_client: "S3Client",
+    bucket: str,
+    empty_record: dict[str, Any],
+    pdf_of_pages: Callable[[list[str]], bytes],
+) -> None:
+    """The reviewer's value is shown, beside the model's and its quote with its page."""
+    open_service_run(connection)
+    firm_a = headers_of(connection, "firm-a")
+    empty_record["governing_law"] = {
+        "evidence": [{"text": "Zephyrcorp"}],
+        "value": "Delaware",
+    }
+    document_id = answered_upload(
+        api,
+        connection,
+        database_url,
+        s3_client,
+        bucket,
+        firm_a,
+        pdf_of_pages(["Zephyrcorp"]),
+        empty_record,
+    )
+    assert (
+        api.get(f"/v1/documents/{document_id}", headers=firm_a).json()["model_answers"]
+        == {}
+    )
+
+    correct(api, firm_a, document_id, "governing_law", "New York")
+    # The model's own value: a confirmation.
+    correct(api, firm_a, document_id, "non_compete", False)
+    document = api.get(f"/v1/documents/{document_id}", headers=firm_a).json()
+
+    assert document["record"]["governing_law"] == {
+        "evidence": [{"text": "Zephyrcorp", "page": 1}],
+        "value": "New York",
+    }
+    assert document["model_answers"] == {
+        "governing_law": "Delaware",
+        "non_compete": False,
+    }
+    assert document["record"]["non_compete"]["present"] is False
+
+
+def test_a_client_reads_only_its_own_pdf(
+    api: TestClient,
+    connection: psycopg.Connection,
+    pdf_of_pages: Callable[[list[str]], bytes],
+) -> None:
+    """The bytes as uploaded, kept from every cache; anyone else gets 404."""
+    open_service_run(connection)
+    firm_a = headers_of(connection, "firm-a")
+    firm_b = headers_of(connection, "firm-b")
+    pdf = pdf_of_pages(["Zephyrcorp"])
+    document_id = upload(api, firm_a, pdf).json()["id"]
+    address = f"/v1/documents/{document_id}/pdf"
+
+    read = api.get(address, headers=firm_a)
+
+    assert read.status_code == 200
+    assert read.content == pdf
+    assert read.headers["Content-Type"] == "application/pdf"
+    assert read.headers["Cache-Control"] == "private, no-store"
+    assert read.headers["X-Content-Type-Options"] == "nosniff"
+    assert api.get(address, headers=firm_b).status_code == 404
+    assert api.get(address).status_code == 401
+    unknown = f"/v1/documents/{uuid.uuid4()}/pdf"
+    assert api.get(unknown, headers=firm_a).status_code == 404
+    api.delete(f"/v1/documents/{document_id}", headers=firm_a)
+    assert api.get(address, headers=firm_a).status_code == 404
